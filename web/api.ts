@@ -26,13 +26,15 @@ export async function api<T>(path: string, method = 'GET', body?: unknown): Prom
     throw new ApiError(0, 'Pas de connexion. Vérifie ton réseau et réessaie.')
   })
   if (!response.ok) throw await toError(response)
-  return (response.status === 204 ? undefined : await response.json()) as T
+  // Certaines réponses confirment sans rien renvoyer (202, 204).
+  const text = await response.text()
+  return (text ? JSON.parse(text) : undefined) as T
 }
 
 const cache = new Map<string, unknown>()
 
 /** Affiche tout de suite la dernière version connue, puis la rafraîchit. */
-export function useData<T>(path: string) {
+export function useData<T>(path: string, pollWhile?: (data: T) => boolean) {
   const [state, setState] = useState<{ path: string; data?: T; error?: ApiError }>({ path, data: cache.get(path) as T })
   const reload = useCallback(async () => {
     try {
@@ -44,6 +46,14 @@ export function useData<T>(path: string) {
     }
   }, [path])
   useEffect(() => void reload(), [reload])
+
+  // Tant que l'IA travaille, on redemande où elle en est.
+  const waiting = !!pollWhile && state.path === path && !!state.data && pollWhile(state.data)
+  useEffect(() => {
+    if (!waiting) return
+    const timer = setInterval(() => !document.hidden && void reload(), 1800)
+    return () => clearInterval(timer)
+  }, [waiting, reload])
 
   const current = state.path === path ? state : { path, data: cache.get(path) as T, error: undefined }
   return { data: current.data, error: current.error, reload }

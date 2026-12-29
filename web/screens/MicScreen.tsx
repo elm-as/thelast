@@ -3,7 +3,8 @@ import { Link } from 'react-router'
 import { matchReading, tokenize } from '../../shared/match.ts'
 import type { MicReport } from '../../shared/types.ts'
 import { api } from '../api.ts'
-import { MicCapture, MicError, type MicProblem, type Recording } from '../audio/capture.ts'
+import { MicCapture, MicError, VOICE_LEVEL, type MicProblem, type Recording } from '../audio/capture.ts'
+import { MicFailed } from '../components/MicFailed.tsx'
 import { Highlighted } from '../components/Highlighted.tsx'
 import { Icon } from '../components/Icon.tsx'
 import { ReplayButton } from '../components/ReplayButton.tsx'
@@ -69,7 +70,7 @@ export function MicScreen() {
     setStage({ name: 'starting' })
     const levels: number[] = []
     try {
-      const capture = await MicCapture.start((level) => levels.push(level))
+      const capture = await MicCapture.start({ onLevel: (level) => levels.push(level) })
       if (!mounted.current) return capture.dispose()
       active.current = capture
       setStage({ name: 'recording', capture, levels })
@@ -118,7 +119,7 @@ export function MicScreen() {
     case 'checking':
       return <div className="screen screen-narrow mic-wait" role="status"><span className="wait-stroke" />Vérification de l’enregistrement…</div>
     case 'failed':
-      return <Failed problem={stage.problem} onRetry={start} />
+      return <div className="screen screen-narrow"><MicFailed problem={stage.problem} onRetry={start} /></div>
     case 'result':
       return <ResultView key={stage.result.url} result={stage.result} onRetry={start} />
   }
@@ -135,6 +136,7 @@ function Page() {
 function Ready({ starting, onStart }: { starting: boolean; onStart: () => void }) {
   return (
     <div className="screen screen-narrow">
+      <Link to="/reglages" className="back"><Icon name="retour" size={20} />Réglages</Link>
       <h1 className="title">Tester le micro</h1>
       <p className="lead">Lis ces deux articles à voix haute, à ton rythme, comme si tu récitais.</p>
       {isIOS && !isStandalone && (
@@ -160,7 +162,7 @@ function RecordingView({ capture, levels, onFinish }: { capture: MicCapture; lev
     const timer = setInterval(() => {
       const now = capture.elapsedMs
       setElapsed(now)
-      setSilent(now > 4000 && Math.max(...levels.slice(-60)) < 0.006)
+      setSilent(now > 4000 && Math.max(...levels.slice(-60)) < VOICE_LEVEL)
       if (now >= MAX_MS) onFinish()
     }, 200)
     return () => clearInterval(timer)
@@ -177,24 +179,6 @@ function RecordingView({ capture, levels, onFinish }: { capture: MicCapture; lev
           <span className="stop-square" />J’ai fini<span className="timer">{Math.floor(elapsed / 1000)} s</span>
         </button>
       </div>
-    </div>
-  )
-}
-
-const PROBLEMS: Record<MicProblem, { title: string; help: string }> = {
-  refused: { title: 'Le micro est bloqué', help: 'Dans les Réglages de l’iPhone, ouvre Apps, puis Safari, puis Micro, et choisis « Autoriser ». Ferme TheLast, rouvre-la et réessaie.' },
-  missing: { title: 'Aucun micro trouvé', help: 'Si tu utilises des écouteurs, débranche-les ou reconnecte-les, puis réessaie.' },
-  busy: { title: 'Le micro ne répond pas', help: 'Une autre app l’utilise peut-être (appel, vocal, dictée). Ferme-la, ferme aussi TheLast, puis rouvre et réessaie.' },
-  unsupported: { title: 'Ce navigateur ne peut pas enregistrer', help: 'Ouvre TheLast avec Safari, sur une version récente d’iOS.' },
-}
-
-function Failed({ problem, onRetry }: { problem: MicProblem; onRetry: () => void }) {
-  const { title, help } = PROBLEMS[problem]
-  return (
-    <div className="screen screen-narrow">
-      <h1 className="title">{title}</h1>
-      <p className="lead">{help}</p>
-      <button className="button button-primary" onClick={onRetry}>Réessayer</button>
     </div>
   )
 }

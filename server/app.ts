@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { secureHeaders } from 'hono/secure-headers'
 import { COVERS, type Cover, type MicReport, type Semester, type Status } from '../shared/types.ts'
@@ -8,6 +8,7 @@ import { config } from './config.ts'
 import * as db from './db.ts'
 import { DeepSeekError, transcribe } from './deepseek.ts'
 import { TooLarge, removeFile, saveUpload, sendFile } from './files.ts'
+import { gradeAttempt, queueDoc } from './reader.ts'
 
 const MAX_AUDIO_BYTES = 8 * 1024 * 1024
 
@@ -54,7 +55,7 @@ api.use(requireSession)
 
 api.get('/status', (c) => {
   const status: Status = {
-    transcription: config.deepseekKey !== '',
+    ai: config.deepseekKey !== '',
     audioMinutesToday: Math.round(db.audioMsToday() / 6000) / 10,
     audioMinutesPerDay: config.dailyAudioMinutes,
   }
@@ -124,6 +125,7 @@ api.post('/courses/:id/docs', async (c) => {
     }
     const doc = { id, name, kind: type.kind, size, createdAt: Date.now() }
     db.insertDoc(course.id, doc, type.mime)
+    void queueDoc(id)
     return c.json(doc, 201)
   } catch (error) {
     if (error instanceof TooLarge) return c.json({ error: 'Ce fichier dépasse 100 Mo.' }, 413)
@@ -146,24 +148,78 @@ api.delete('/docs/:id', async (c) => {
   return c.body(null, 204)
 })
 
-api.post(
-  '/transcribe',
-  bodyLimit({ maxSize: MAX_AUDIO_BYTES, onError: (c) => c.json({ error: 'Cet enregistrement est trop long.' }, 413) }),
-  async (c) => {
-    if (!config.deepseekKey) return c.json({ error: 'La clé DeepSeek n’est pas encore installée.' }, 503)
-    if (db.audioMsToday() >= config.dailyAudioMinutes * 60_000)
-      return c.json({ error: 'Le plafond de transcription du jour est atteint. Reviens demain.' }, 429)
-    const wav = await c.req.arrayBuffer()
-    try {
-      const result = await transcribe(wav)
-      db.addAudioMs(result.durationMs)
-      return c.json({ text: result.text })
-    } catch (error) {
-      if (error instanceof DeepSeekError) return c.json({ error: error.message }, 502)
-      throw error
-    }
-  },
-)
+/** Relance la lecture d'un document qui a échoué, ou qui n'avait rien apporté de nouveau. */
+api.post('/docs/:id/read', (c) => {
+  const doc = db.getDoc(c.req.param('id'))
+  if (!doc) return c.json({ error: 'Ce document n’existe plus.' }, 404)
+  if (doc.state === 'failed' || (doc.state === 'ready' && !db.hasSections(doc.id))) {
+    db.setDocState(doc.id, 'waiting', 0)
+    void queueDoc(doc.id)
+  }
+  return c.body(null, 202)
+})
+
+api.get('/sections/:id', (c) => {
+  const detail = db.getSection(c.req.param('id'))
+  return detail ? c.json(detail) : c.json({ error: 'Cette partie n’existe plus.' }, 404)
+})
+
+api.delete('/points/:id', (c) => {
+  db.deletePoint(c.req.param('id'))
+  return c.body(null, 204)
+})
+
+api.get('/review', (c) => c.json(db.getReview(Date.now())))
+
+api.post('/attempts', small, async (c) => {
+  const body = (await c.req.json().catch(() => null)) as { sectionId?: unknown; pointId?: unknown; skip?: unknown } | null
+  const target = typeof body?.pointId === 'string' ? { pointId: body.pointId }
+    : typeof body?.sectionId === 'string' ? { sectionId: body.sectionId } : {}
+  const id = db.createAttempt(target)
+  // « Je ne sais pas » : rien à écouter, le point est à revoir demain.
+  if (id && body?.skip === true && 'pointId' in target)
+    db.saveGrades(id, [{ pointId: String(target.pointId), verdict: 'oublie', evidence: '', missing: '' }], Date.now())
+  return id ? c.json({ id }, 201) : c.json({ error: 'Il n’y a plus rien à réciter ici.' }, 404)
+})
+
+api.get('/attempts/:id', (c) => {
+  const attempt = db.getAttempt(c.req.param('id'))
+  return attempt ? c.json(attempt) : c.json({ error: 'Cette récitation n’existe plus.' }, 404)
+})
+
+const audioBody = bodyLimit({ maxSize: MAX_AUDIO_BYTES, onError: (c) => c.json({ error: 'Cet enregistrement est trop long.' }, 413) })
+
+/** Un morceau de récitation. Renvoyer le même numéro le remplace : l'app peut réessayer sans doublon. */
+api.post('/attempts/:id/chunks/:position', audioBody, async (c) => {
+  const attempt = db.getAttempt(c.req.param('id'))
+  const position = Number(c.req.param('position'))
+  if (!attempt) return c.json({ error: 'Cette récitation n’existe plus.' }, 404)
+  if (!Number.isInteger(position) || position < 0 || position > 500) return c.json({ error: 'Morceau inattendu.' }, 400)
+  if (attempt.state !== 'recording') return c.json({ error: 'Cette récitation est déjà terminée.' }, 409)
+  return withAi(c, async () => {
+    const text = await transcribe(new Uint8Array(await c.req.arrayBuffer()))
+    db.saveChunk(attempt.id, position, text)
+    return { text }
+  })
+})
+
+api.post('/attempts/:id/finish', (c) => {
+  const id = c.req.param('id')
+  if (db.startGrading(id)) void gradeAttempt(id)
+  return c.body(null, 202)
+})
+
+api.post('/transcribe', audioBody, (c) =>
+  withAi(c, async () => ({ text: await transcribe(new Uint8Array(await c.req.arrayBuffer())) })))
+
+async function withAi(c: Context, work: () => Promise<object>) {
+  try {
+    return c.json(await work())
+  } catch (error) {
+    if (error instanceof DeepSeekError) return c.json({ error: error.message }, config.deepseekKey ? 502 : 503)
+    throw error
+  }
+}
 
 api.get('/mic-reports', (c) => c.json(db.listMicReports()))
 

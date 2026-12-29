@@ -19,7 +19,9 @@ export const config = {
   sessionSecret: sessionSecret || randomBytes(32).toString('hex'),
   deepseekKey: env.DEEPSEEK_API_KEY?.trim() ?? '',
   deepseekUrl: (env.DEEPSEEK_BASE_URL ?? 'https://api.deepseek.com').replace(/\/$/, ''),
-  dailyAudioMinutes: Number(env.DAILY_AUDIO_MINUTES ?? 120),
+  dailyAudioMinutes: Number(env.DAILY_AUDIO_MINUTES ?? 480),
+  dailyAiCalls: Number(env.DAILY_AI_CALLS ?? 600),
+  retryMs: Number(env.RETRY_MS ?? 1000),
 }
 
 if (!accessCode) console.warn('ACCESS_CODE absent : le code de développement est « revision ».')

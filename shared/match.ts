@@ -78,3 +78,32 @@ function toSegments(text: string, tokens: Token[], found: boolean[]): Segment[] 
   push(text.slice(cursor), false)
   return segments
 }
+
+/**
+ * Retrouve une citation dans un texte, malgré la ponctuation, les accents et la casse.
+ * Rend ses positions, ou null si elle n'y est pas.
+ */
+export function locate(text: string, quote: string): { start: number; end: number } | null {
+  const words = tokenize(text)
+  const wanted = tokenize(quote).map((token) => token.key)
+  if (!wanted.length) return null
+  for (let i = 0; i + wanted.length <= words.length; i++) {
+    if (wanted.every((key, offset) => words[i + offset]!.key === key))
+      return { start: words[i]!.start, end: words[i + wanted.length - 1]!.end }
+  }
+  return null
+}
+
+/** Part des suites de 3 mots de la citation présentes dans le texte, de 0 à 1. */
+export function overlap(text: string, quote: string): number {
+  const triples = (value: string) => {
+    const keys = tokenize(value).map((token) => token.key)
+    if (keys.length < 3) return keys.length ? [keys.join(' ')] : []
+    return keys.slice(2).map((_, i) => keys.slice(i, i + 3).join(' '))
+  }
+  const wanted = triples(quote)
+  if (!wanted.length) return 0
+  const known = new Set(triples(text))
+  if (wanted.length === 1) return ` ${tokenize(text).map((t) => t.key).join(' ')} `.includes(` ${wanted[0]} `) ? 1 : 0
+  return wanted.filter((triple) => known.has(triple)).length / wanted.length
+}

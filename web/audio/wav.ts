@@ -1,3 +1,5 @@
+import { wavHeader } from '../../shared/audio.ts'
+
 /** Fréquence envoyée à la transcription : 16 kHz suffit à la voix et tient largement sous 8 Mio pour 2 minutes. */
 export const SPEECH_RATE = 16_000
 
@@ -32,25 +34,10 @@ export function resample(input: Float32Array, from: number, to: number): Float32
 
 /** WAV mono 16 bits, le format accepté par la transcription. */
 export function encodeWav(samples: Float32Array, rate: number): Blob {
-  const view = new DataView(new ArrayBuffer(44 + samples.length * 2))
-  const ascii = (offset: number, text: string) => {
-    for (let i = 0; i < text.length; i++) view.setUint8(offset + i, text.charCodeAt(i))
-  }
-  ascii(0, 'RIFF')
-  view.setUint32(4, 36 + samples.length * 2, true)
-  ascii(8, 'WAVEfmt ')
-  view.setUint32(16, 16, true)
-  view.setUint16(20, 1, true)
-  view.setUint16(22, 1, true)
-  view.setUint32(24, rate, true)
-  view.setUint32(28, rate * 2, true)
-  view.setUint16(32, 2, true)
-  view.setUint16(34, 16, true)
-  ascii(36, 'data')
-  view.setUint32(40, samples.length * 2, true)
+  const view = new DataView(new ArrayBuffer(samples.length * 2))
   for (let i = 0; i < samples.length; i++) {
     const value = Math.max(-1, Math.min(1, samples[i]!))
-    view.setInt16(44 + i * 2, value * 0x7fff, true)
+    view.setInt16(i * 2, value * 0x7fff, true)
   }
-  return new Blob([view], { type: 'audio/wav' })
+  return new Blob([wavHeader(view.byteLength, rate), view], { type: 'audio/wav' })
 }

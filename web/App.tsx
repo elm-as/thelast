@@ -9,6 +9,10 @@ import { DocScreen } from './screens/DocScreen.tsx'
 import { Entrance } from './screens/Entrance.tsx'
 import { InstallScreen } from './screens/InstallScreen.tsx'
 import { MicScreen } from './screens/MicScreen.tsx'
+import { AttemptScreen, RetryScreen } from './screens/AttemptScreen.tsx'
+import { ReciteScreen } from './screens/ReciteScreen.tsx'
+import { ReviewScreen } from './screens/ReviewScreen.tsx'
+import { SectionScreen } from './screens/SectionScreen.tsx'
 import { SettingsScreen } from './screens/SettingsScreen.tsx'
 
 const router = createBrowserRouter([
@@ -20,6 +24,11 @@ const router = createBrowserRouter([
       { path: '/cours/:id', element: <CourseScreen /> },
       { path: '/cours/:id/modifier', element: <CourseForm /> },
       { path: '/cours/:id/document/:docId', element: <DocScreen /> },
+      { path: '/cours/:id/partie/:sectionId', element: <SectionScreen /> },
+      { path: '/cours/:id/partie/:sectionId/reciter', element: <ReciteScreen /> },
+      { path: '/recitations/:id', element: <AttemptScreen /> },
+      { path: '/recitations/:id/reprise', element: <RetryScreen /> },
+      { path: '/reviser', element: <ReviewScreen /> },
       { path: '/micro', element: <MicScreen /> },
       { path: '/reglages', element: <SettingsScreen /> },
       { path: '/installer', element: <InstallScreen /> },

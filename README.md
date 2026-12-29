@@ -3,6 +3,15 @@
 App de révision à l'oral : on dépose ses cours, on les récite, on voit ce qui manque.
 Elle s'installe sur l'iPhone depuis Safari (écran d'accueil).
 
+## Ce qu'elle fait
+
+1. Elle lit les documents déposés : PDF, Word, PowerPoint, photos de notes, vocaux.
+2. Elle en tire des parties à réciter, faites de points à savoir. Un point sans citation retrouvée dans le cours est écarté.
+3. Elle écoute la récitation et classe chaque point : acquis, incomplet, inexact, oublié ou à vérifier. Un verdict sans preuve dans la transcription devient « à vérifier ».
+4. Elle fait reprendre les trous un par un, puis les ramène les jours suivants dans Réviser.
+
+La lecture des vocaux demande `ffmpeg` (déjà présent sur Render).
+
 ## Lancer en local
 
 ```
@@ -26,7 +35,7 @@ Le micro demande HTTPS, sauf sur `localhost` : pour tester sur un téléphone, i
 ## Organisation
 
 - `web/` : interface React. `web/audio/` contient la capture du micro.
-- `server/` : API Hono, base SQLite, fichiers, appels à DeepSeek.
+- `server/` : API Hono, base SQLite, fichiers. `deepseek.ts` parle à l'IA, `study.ts` contient les consignes, `reader.ts` enchaîne le travail, `schedule.ts` espace les révisions.
 - `shared/` : types et comparaison entre le texte lu et la transcription.
 - `render.yaml` : hébergement Render, avec un disque pour les cours.
 

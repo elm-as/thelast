@@ -13,7 +13,7 @@ function smooth(context: CanvasRenderingContext2D, points: [number, number][]) {
   context.lineTo(...points.at(-1)!)
 }
 
-/** Le trait de surligneur avance avec le temps et s'épaissit avec la voix. */
+/** Le trait de surligneur avance avec le temps et s'épaissit avec la voix. Page pleine : il recommence en haut. */
 export function VoiceStroke({ levels, maxMs, elapsed }: { levels: number[]; maxMs: number; elapsed: () => number }) {
   const canvas = useRef<HTMLCanvasElement>(null)
 
@@ -37,9 +37,10 @@ export function VoiceStroke({ levels, maxMs, elapsed }: { levels: number[]; maxM
       context.clearRect(0, 0, width, height)
 
       const rowHeight = height / ROWS
-      const progress = Math.min(1, elapsed() / maxMs)
       const msPerBlock = levels.length ? elapsed() / levels.length : 0
       const perRow = maxMs / ROWS
+      const now = elapsed()
+      const pageStart = Math.floor(now / maxMs) * maxMs
 
       for (let row = 0; row < ROWS; row++) {
         const middle = rowHeight * (row + 0.5)
@@ -57,8 +58,8 @@ export function VoiceStroke({ levels, maxMs, elapsed }: { levels: number[]; maxM
 
       context.fillStyle = ink
       for (let row = 0; row < ROWS; row++) {
-        const from = row * perRow
-        if (progress * maxMs <= from || !thickness.length) break
+        const from = pageStart + row * perRow
+        if (now <= from || !thickness.length) break
         const first = Math.floor(from / STEP_MS)
         const last = Math.min(thickness.length - 1, Math.ceil((from + perRow) / STEP_MS))
         if (first > last) break

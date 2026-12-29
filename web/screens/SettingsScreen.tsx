@@ -27,10 +27,10 @@ export function SettingsScreen() {
             ? <div className="row"><span>Écran d’accueil</span><span className="row-value">Installée</span></div>
             : <Link to="/installer" className="row"><span>Mettre sur l’écran d’accueil</span><Icon name="suite" size={18} /></Link>}
           <div className="row">
-            <span>Transcription</span>
-            <span className="row-value">{!status.data ? '…' : status.data.transcription ? 'Active' : 'Clé DeepSeek manquante'}</span>
+            <span>IA</span>
+            <span className="row-value">{!status.data ? '…' : status.data.ai ? 'Active' : 'Clé DeepSeek manquante'}</span>
           </div>
-          {status.data?.transcription && (
+          {status.data?.ai && (
             <div className="row">
               <span>Audio transcrit aujourd’hui</span>
               <span className="row-value">{status.data.audioMinutesToday.toLocaleString('fr-FR')} min sur {status.data.audioMinutesPerDay}</span>
@@ -42,10 +42,10 @@ export function SettingsScreen() {
       <section className="group">
         <h2>Tests du micro</h2>
         {reports.error && <LoadError message={reports.error.message} onRetry={reports.reload} />}
-        {reports.data?.length === 0 && (
-          <div className="sheet rows"><Link to="/micro" className="row"><span>Faire le premier test</span><Icon name="suite" size={18} /></Link></div>
-        )}
-        {!!reports.data?.length && <div className="sheet rows">{reports.data.map((report) => <Report key={report.id} report={report} />)}</div>}
+        <div className="sheet rows">
+          <Link to="/micro" className="row"><span>Tester le micro</span><Icon name="suite" size={18} /></Link>
+          {reports.data?.map((report) => <Report key={report.id} report={report} />)}
+        </div>
       </section>
 
       <button className="button button-quiet" onClick={leave}>Se déconnecter</button>

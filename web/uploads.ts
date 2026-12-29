@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { shrinkPhoto } from './photo.ts'
 import { MAX_FILE_BYTES } from '../shared/types.ts'
 
 export interface Upload {
@@ -37,8 +38,9 @@ export function useUploads(courseId: string) {
 export function addFiles(courseId: string, files: File[], onSaved: () => void) {
   const added = files.map((file) => ({ id: nextId++, courseId, name: file.name, progress: 0, error: null as string | null, file }))
   set([...uploads, ...added.map(({ file: _file, ...upload }) => upload)])
-  for (const { id, file } of added) {
+  for (const { id, file: original } of added) {
     queue = queue.then(async () => {
+      const file = await shrinkPhoto(original)
       if (file.size > MAX_FILE_BYTES) return patch(id, { error: 'Ce fichier dépasse 100 Mo.' })
       const error = await send(courseId, file, (progress) => patch(id, { progress }))
       if (error) return patch(id, { error })

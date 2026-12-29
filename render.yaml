@@ -20,7 +20,7 @@ services:
       - key: DATA_DIR
         value: /var/data
       - key: DAILY_AUDIO_MINUTES
-        value: "120"
+        value: "480"
       - key: SESSION_SECRET
         generateValue: true
       - key: ACCESS_CODE

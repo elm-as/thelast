@@ -95,3 +95,12 @@ h1:focus { outline: none; }
   *, *::before, *::after { animation-duration: 1ms !important; animation-delay: 0ms !important; transition-duration: 1ms !important; }
   ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
 }
+
+/* Un verdict, une couleur de surligneur. « Oublié » reste en blanc : rien n'a été dit. */
+.verdict-acquis { --verdict: #7fe0a0; }
+.verdict-incomplet { --verdict: #ffe14a; }
+.verdict-faux { --verdict: #ff9cc4; }
+.verdict-a_verifier { --verdict: #86cfff; }
+.verdict-oublie { --verdict: transparent; }
+
+[data-recording] .tabbar { display: none; }

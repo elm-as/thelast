@@ -56,7 +56,7 @@ export function CoursesScreen() {
         <section className="empty">
           <Volume name="Ton premier cours" subject="6 crédits, fondamentale" cover="rouge" kinds={['pdf', 'vocal', 'photo']} />
           <h2>Crée un cours, puis dépose tout ce que tu as</h2>
-          <p>PDF, photos de tes notes, vocaux de l’amphi. Chaque document ajoute un onglet au volume.</p>
+          <p>PDF, photos de tes notes, vocaux de l’amphi. L’IA les lit et prépare ce que tu dois savoir redire.</p>
           <Link to="/cours/nouveau" className="button button-primary">Créer un cours</Link>
         </section>
       )}

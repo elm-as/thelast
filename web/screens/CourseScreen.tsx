@@ -1,17 +1,25 @@
 import { useRef } from 'react'
 import { Link, useParams, useViewTransitionState } from 'react-router'
-import type { Course } from '../../shared/types.ts'
+import type { Course, CourseDoc, Verdict } from '../../shared/types.ts'
 import { useData } from '../api.ts'
 import { Icon } from '../components/Icon.tsx'
+import { Marks } from '../components/Marks.tsx'
 import { LoadError } from '../components/Notice.tsx'
 import { KIND_LABEL, day, fileSize, plural } from '../format.ts'
 import { addFiles, dismissUpload, useUploads } from '../uploads.ts'
 
 const ACCEPT = '.pdf,.docx,.pptx,image/*,audio/*,.m4a,.mp3,.wav,.ogg,.opus'
 
+const isReading = (doc: CourseDoc) => doc.state === 'waiting' || doc.state === 'reading'
+
+function progressLabel(marks: (Verdict | null)[]) {
+  if (!marks.some(Boolean)) return `${plural(marks.length, 'point')}, jamais récité`
+  return `${marks.filter((mark) => mark === 'acquis').length} sur ${plural(marks.length, 'point')} acquis`
+}
+
 export function CourseScreen() {
   const { id = '' } = useParams()
-  const { data: course, error, reload } = useData<Course>(`/courses/${id}`)
+  const { data: course, error, reload } = useData<Course>(`/courses/${id}`, (value) => value.docs.some(isReading))
   const uploads = useUploads(id)
   const picker = useRef<HTMLInputElement>(null)
   const closing = useViewTransitionState('/')
@@ -34,7 +42,7 @@ export function CourseScreen() {
           <Link to={`/cours/${id}/modifier`} className="round" aria-label="Modifier le cours"><Icon name="modifier" size={22} /></Link>
         </div>
         <h1>{course.name}</h1>
-        <p>{[course.subject, course.docs.length ? plural(course.docs.length, 'document') : ''].filter(Boolean).join(' · ') || 'Aucun document'}</p>
+        <p>{[course.subject, course.docs.length ? plural(course.docs.length, 'document') : ''].filter(Boolean).join(' · ') || 'Aucun document'}</p>
       </header>
 
       <div className="course-body">
@@ -53,6 +61,27 @@ export function CourseScreen() {
           </section>
         ) : (
           <>
+            {!!course.sections.length && (
+              <section className="group">
+                <h2>À réciter</h2>
+                <ul className="docs">
+                  {course.sections.map((section) => (
+                    <li key={section.id}>
+                      <Link to={`/cours/${id}/partie/${section.id}`} className="doc part">
+                        <span className="doc-text">
+                          <span className="part-name">{section.title}</span>
+                          <Marks marks={section.marks} />
+                          <span className="doc-meta">{progressLabel(section.marks)}</span>
+                        </span>
+                        <Icon name="suite" size={18} />
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+            <section className="group">
+            <h2>Documents</h2>
             <ul className="docs">
               {course.docs.map((doc) => (
                 <li key={doc.id}>
@@ -60,7 +89,10 @@ export function CourseScreen() {
                     <span className={`onglet kind-${doc.kind}`} aria-hidden="true" />
                     <span className="doc-text">
                       <span className="doc-name">{doc.name}</span>
-                      <span className="doc-meta">{KIND_LABEL[doc.kind]} · {fileSize(doc.size)} · {day(doc.createdAt)}</span>
+                      {isReading(doc)
+                        ? <><progress value={doc.progress} aria-label={`Lecture de ${doc.name}`} /><span className="doc-meta">{doc.state === 'waiting' ? 'En attente de lecture' : doc.progress < 0.6 ? 'Lecture en cours' : 'Recherche des points à savoir'}</span></>
+                        : doc.state === 'failed' ? <span className="field-error">{doc.error}</span>
+                        : <span className="doc-meta">{KIND_LABEL[doc.kind]} · {fileSize(doc.size)} · {day(doc.createdAt)}</span>}
                     </span>
                     <Icon name="suite" size={18} />
                   </Link>
@@ -82,7 +114,9 @@ export function CourseScreen() {
                 </li>
               ))}
             </ul>
-            <button className="button button-primary" onClick={() => picker.current?.click()}><Icon name="plus" size={20} />Ajouter des documents</button>
+            {course.docs.some(isReading) && <p className="hint">Tu peux quitter l’app, la lecture continue.</p>}
+            </section>
+            <button className={course.sections.length ? 'button button-quiet' : 'button button-primary'} onClick={() => picker.current?.click()}><Icon name="plus" size={20} />Ajouter des documents</button>
           </>
         )}
       </div>

@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 import type { Course, CourseDoc } from '../../shared/types.ts'
 import { api, useData } from '../api.ts'
 import { Icon } from '../components/Icon.tsx'
-import { LoadError } from '../components/Notice.tsx'
+import { LoadError, Notice } from '../components/Notice.tsx'
 import { isIOS, isStandalone } from '../device.ts'
 import { KIND_LABEL, day, fileSize } from '../format.ts'
 
@@ -24,6 +24,9 @@ export function DocScreen() {
     }
   }
 
+  const readAgain = () =>
+    api(`/docs/${docId}/read`, 'POST').then(() => navigate(`/cours/${id}`, { replace: true }), (failure: Error) => setProblem(failure.message))
+
   return (
     <div className="screen screen-narrow">
       <Link to={`/cours/${id}`} className="back"><Icon name="retour" size={20} />{course?.name ?? 'Cours'}</Link>
@@ -33,11 +36,17 @@ export function DocScreen() {
         <>
           <h1 className="title title-doc">{doc.name}</h1>
           <p className="lead">{KIND_LABEL[doc.kind]} · {fileSize(doc.size)} · ajouté le {day(doc.createdAt)}</p>
+          {doc.state === 'failed' && (
+            <Notice action={<button className="button button-quiet button-small" onClick={readAgain}>Relire</button>}>{doc.error}</Notice>
+          )}
+          {doc.state === 'ready' && !course?.sections.some((section) => section.docId === doc.id) && (
+            <Notice action={<button className="button button-quiet button-small" onClick={readAgain}>Relire</button>}>Ce document répète tes autres documents : il n’a pas ajouté de point. Relis-le si tu en as supprimé un depuis.</Notice>
+          )}
           <DocView key={doc.id} doc={doc} />
           {problem && <p className="field-error" role="alert">{problem}</p>}
           {confirming ? (
             <div className="confirm">
-              <p>Supprimer ce document ? On ne peut pas revenir en arrière.</p>
+              <p>Supprimer ce document ? Ses parties à réciter et leurs résultats partiront avec. On ne peut pas revenir en arrière.</p>
               <div className="dialog-actions">
                 <button className="button button-quiet" onClick={() => setConfirming(false)}>Garder</button>
                 <button className="button button-primary" onClick={remove}>Supprimer</button>
