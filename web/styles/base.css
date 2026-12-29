@@ -1,0 +1,97 @@
+:root {
+  color-scheme: light dark;
+  --desk: #e8ebf1;
+  --sheet: #ffffff;
+  --ink: #1b1822;
+  --ink-soft: #5b5767;
+  --line: #d5d9e2;
+  --rouge: #b0132b;
+  --rouge-press: #8f0d21;
+  --alert: #a80f2a;
+  --stabilo: #ffe14a;
+  --on-stabilo: #1b1822;
+  --page-edge: #f7f7fa;
+
+  --ui: 'Mona Sans Variable', system-ui, sans-serif;
+  --read: 'Spectral', Georgia, serif;
+
+  --top: env(safe-area-inset-top, 0px);
+  --bottom: env(safe-area-inset-bottom, 0px);
+  --gutter: 20px;
+  --tabbar: calc(62px + var(--bottom));
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --desk: #16141b;
+    --sheet: #221f29;
+    --ink: #f2f0f6;
+    --ink-soft: #aaa5b6;
+    --line: #37333f;
+    --rouge: #c92240;
+    --rouge-press: #a91832;
+    --alert: #ff8798;
+    --stabilo: #f4d53a;
+    --page-edge: #cfcdd6;
+  }
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+* { margin: 0; }
+
+html {
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+  background: var(--desk);
+  color: var(--ink);
+  font: 400 1rem/1.45 var(--ui);
+}
+
+body { min-height: 100dvh; -webkit-font-smoothing: antialiased; }
+#root { min-height: 100dvh; }
+
+h1, h2 { text-wrap: balance; }
+p { text-wrap: pretty; }
+ul, ol { padding: 0; list-style: none; }
+a { color: inherit; }
+button, input { font: inherit; color: inherit; }
+button, a, label, summary { touch-action: manipulation; }
+button { border: 0; background: none; padding: 0; cursor: pointer; }
+img { max-width: 100%; }
+
+:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
+h1:focus { outline: none; }
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.splash { min-height: 100dvh; background: var(--desk); }
+
+/* Couvertures des volumes */
+.cover-rouge { --cover: #b0132b; --spine: #8a0c20; }
+.cover-marine { --cover: #1f3c6e; --spine: #152b52; }
+.cover-sapin { --cover: #17594a; --spine: #0e4236; }
+.cover-prune { --cover: #612a63; --spine: #481d4a; }
+.cover-ardoise { --cover: #3b4252; --spine: #2a303d; }
+.cover-ocre { --cover: #86570c; --spine: #674206; }
+
+/* Un type de document, une couleur d'onglet */
+.kind-pdf { --kind: #ffe14a; }
+.kind-vocal { --kind: #ff9cc4; }
+.kind-photo { --kind: #7fe0a0; }
+.kind-texte { --kind: #86cfff; }
+
+/* Le volume s'ouvre : la couverture de la liste devient l'en-tête du cours */
+::view-transition-group(volume) { animation-duration: 340ms; animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1); }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: 180ms; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 1ms !important; animation-delay: 0ms !important; transition-duration: 1ms !important; }
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+}

@@ -1,0 +1,7 @@
+node_modules/
+dist/
+data/
+.env
+*.log
+# Photo de la maquette : elle reste sur ce PC
+/*.jpg

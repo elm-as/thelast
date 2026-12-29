@@ -1,0 +1,53 @@
+import { useCallback, useEffect, useState } from 'react'
+
+export class ApiError extends Error {
+  status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
+export const SESSION_LOST = 'session-perdue'
+
+async function toError(response: Response) {
+  const body = (await response.json().catch(() => null)) as { error?: string } | null
+  if (response.status === 401 && !response.url.endsWith('/api/session')) window.dispatchEvent(new Event(SESSION_LOST))
+  return new ApiError(response.status, body?.error ?? 'Le serveur ne répond pas correctement. Réessaie dans un instant.')
+}
+
+export async function api<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+  const isBlob = body instanceof Blob
+  const response = await fetch(`/api${path}`, {
+    method,
+    headers: body === undefined || isBlob ? {} : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : isBlob ? body : JSON.stringify(body),
+  }).catch(() => {
+    throw new ApiError(0, 'Pas de connexion. Vérifie ton réseau et réessaie.')
+  })
+  if (!response.ok) throw await toError(response)
+  return (response.status === 204 ? undefined : await response.json()) as T
+}
+
+const cache = new Map<string, unknown>()
+
+/** Affiche tout de suite la dernière version connue, puis la rafraîchit. */
+export function useData<T>(path: string) {
+  const [state, setState] = useState<{ path: string; data?: T; error?: ApiError }>({ path, data: cache.get(path) as T })
+  const reload = useCallback(async () => {
+    try {
+      const data = await api<T>(path)
+      cache.set(path, data)
+      setState({ path, data })
+    } catch (error) {
+      setState((previous) => ({ path, data: previous.path === path ? previous.data : undefined, error: error as ApiError }))
+    }
+  }, [path])
+  useEffect(() => void reload(), [reload])
+
+  const current = state.path === path ? state : { path, data: cache.get(path) as T, error: undefined }
+  return { data: current.data, error: current.error, reload }
+}
+
+export const remember = (path: string, data: unknown) => void cache.set(path, data)
+export const forgetAll = () => cache.clear()
