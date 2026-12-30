@@ -1,5 +1,5 @@
 import { locate, overlap } from '../shared/match.ts'
-import { VERDICTS, type Point, type Verdict } from '../shared/types.ts'
+import { VERDICTS, type Point, type Section, type Verdict } from '../shared/types.ts'
 import { askJson } from './deepseek.ts'
 
 /** Environ 8 pages : au-delà, l'IA commence à oublier des notions. */
@@ -77,6 +77,95 @@ export async function extractSections(chunk: string, course: string, known: stri
         .filter((point) => point.title && point.question && point.expected),
     }))
     .filter((part) => part.points.length)
+}
+
+const REVISE = `Une étudiante en Licence 1 de droit à Abidjan a corrigé le texte d'un de ses cours, mal retranscrit d'une photo ou d'un vocal.
+On te donne le passage corrigé, parfois le passage d'avant, et les points à savoir tirés de l'ancien texte.
+Trouve les points rendus inexacts ou incomplets par l'erreur de transcription, et réécris-les d'après le passage corrigé.
+
+Règles :
+- Ne renvoie que les points à changer. Ceux qui parlent d'autre chose ou qui restent justes ne doivent pas apparaître.
+- Appuie-toi uniquement sur le passage corrigé. N'ajoute rien et ne corrige pas le droit : c'est son cours ivoirien qui fait foi.
+- Garde les mots du point quand ils sont justes : change seulement ce que la correction impose.
+- "question" et "indice" ne donnent pas la réponse. "attendu" : 1 à 3 phrases.
+- "extrait" : 8 à 25 mots recopiés à l'identique du passage corrigé, qui prouvent le point réécrit.
+- Écris en français simple, sans tiret long.
+
+Réponds en JSON, avec les mêmes numéros. Si rien n'est à changer : {"corrections": []}.
+{"corrections": [{"numero": 1, "titre": "…", "question": "…", "attendu": "…", "indice": "…", "extrait": "…"}]}`
+
+export interface Revision extends Omit<NewPoint, 'essential'> {
+  pointId: string
+}
+
+/** Ce qui a changé entre deux versions d'un texte, avec un peu de contexte autour. */
+export function changedPart(before: string, after: string, margin = 600): { before: string; after: string } {
+  if (before === after) return { before: '', after: '' }
+  const shortest = Math.min(before.length, after.length)
+  let start = 0
+  while (start < shortest && before[start] === after[start]) start++
+  let end = 0
+  while (end < shortest - start && before[before.length - 1 - end] === after[after.length - 1 - end]) end++
+  // On élargit jusqu'à un début et une fin de ligne : l'IA ne reçoit pas de phrase coupée.
+  const from = start > margin ? after.lastIndexOf('\n', start - margin) + 1 : 0
+  const stop = end > margin ? after.indexOf('\n', after.length - end + margin) : -1
+  const tail = stop < 0 ? 0 : after.length - stop
+  return { before: before.slice(from, before.length - tail).trim(), after: after.slice(from, after.length - tail).trim() }
+}
+
+export async function revisePoints(points: Point[], passage: string, former: string, course: string): Promise<Revision[]> {
+  const known = points.map((point, index) => `${index + 1}. ${point.title}\nQuestion : ${point.question}\nAttendu : ${point.expected}\nIndice : ${point.hint}`).join('\n\n')
+  const old = former ? `Passage d'avant, mal retranscrit :\n"""\n${former}\n"""\n\n` : ''
+  const answer = await askJson({ system: REVISE, user: `Matière : ${course}\n\n${old}Passage corrigé :\n"""\n${passage}\n"""\n\nPoints à savoir :\n${known}`, effort: 'low' })
+  return list(answer.corrections).flatMap((item) => {
+    const point = points[Number(item.numero) - 1]
+    // Même règle qu'à la lecture : sans citation retrouvée dans son texte, on ne change rien.
+    if (!point || overlap(passage, text(item.extrait, 600)) < 0.5) return []
+    const revision = {
+      pointId: point.id,
+      title: text(item.titre, 160) || point.title,
+      question: text(item.question, 400) || point.question,
+      expected: text(item.attendu, 1500) || point.expected,
+      hint: text(item.indice, 400) || point.hint,
+    }
+    const same = (['title', 'question', 'expected', 'hint'] as const).every((key) => revision[key] === point[key])
+    return same ? [] : [revision]
+  })
+}
+
+const CHAPTERS = `Tu ranges les parties d'un cours de droit (Licence 1, Abidjan) pour qu'une étudiante s'y retrouve sur son téléphone.
+On te donne la liste numérotée des parties à réciter, dans l'ordre du cours, et des titres relevés dans ses documents.
+
+Règles :
+- Regroupe les parties en chapitres qui suivent le plan du cours, de 3 à 10 parties chacun.
+- Reprends les titres du cours quand ils existent, par exemple « Titre 1 : Les personnes physiques ». Sinon, donne un titre court et clair. 80 caractères au plus.
+- Chaque partie va dans un seul chapitre, et aucune n'est laissée de côté.
+- Si des parties ont déjà un chapitre, noté entre crochets, reprends ce nom à l'identique pour celles qui vont avec.
+- Les titres relevés peuvent venir d'un sommaire ou contenir des erreurs de lecture : sers-t'en comme repères.
+- N'utilise jamais de tiret long.
+
+Réponds en JSON : {"chapitres": [{"titre": "…", "parties": [1, 2, 3]}]}`
+
+/** Les lignes du cours qui ressemblent à un titre de son plan. */
+export const headings = (source: string) =>
+  [...new Set(source.split('\n').map((line) => line.replace(/^[#*\s]+|[*\s]+$/g, '')))]
+    .filter((line) => line.length < 140 && /^(titre|sous-titre|chapitre|partie|section|leçon|lecon|séance|thème|introduction|(première|deuxième|seconde|troisième) partie)(?![\p{L}])/iu.test(line))
+
+/** Le chapitre de chaque partie qui n'en a pas encore. */
+export async function sortSections(sections: Section[], plan: string[], course: string): Promise<Map<string, string>> {
+  const parts = sections.map((section, index) => `${index + 1}. ${section.title}${section.chapter ? ` [${section.chapter}]` : ''}`).join('\n')
+  const titles = plan.length ? `\n\nTitres relevés dans ses documents :\n${plan.slice(0, 200).join('\n')}` : ''
+  const answer = await askJson({ system: CHAPTERS, user: `Matière : ${course}\n\nParties à réciter :\n${parts}${titles}`, effort: 'low' })
+  const chapters = sections.map((section) => section.chapter)
+  for (const item of list(answer.chapitres)) {
+    const title = text(item.titre, 120)
+    for (const number of Array.isArray(item.parties) ? item.parties : [])
+      if (title && Number(number) >= 1 && Number(number) <= sections.length) chapters[Number(number) - 1] ??= title
+  }
+  // Une partie oubliée par l'IA suit sa voisine.
+  const first = chapters.find(Boolean)
+  chapters.forEach((chapter, index) => (chapters[index] = chapter ?? chapters[index - 1] ?? first ?? null))
+  return new Map(sections.flatMap((section, index) => (!section.chapter && chapters[index] ? [[section.id, chapters[index]] as const] : [])))
 }
 
 const GRADE = `Tu écoutes une étudiante en Licence 1 de droit (Abidjan, Côte d'Ivoire) réciter son cours de mémoire, à voix haute.

@@ -95,10 +95,12 @@ function Reading({ doc, count, reload }: { doc: CourseDoc; count: number; reload
             {doc.state === 'failed' ? <p className="field-error">{doc.error}</p>
               : before !== null && found > 0 ? <p>{plural(found, 'point ajouté', 'points ajoutés')} dans ce cours.</p>
               : before !== null ? <p>Rien de nouveau dans ce document. Si tu cherches quelque chose que tu as supprimé, regarde dans <Link to="/corbeille">la corbeille</Link>.</p>
+              : doc.note ? <p>{doc.note}</p>
               : count ? <p>{plural(count, 'point tiré', 'points tirés')} de ce document.</p>
               : <p>Aucun point ne vient de ce document : il répète tes autres documents, ou tu as tout retiré.</p>}
             <button className="button button-quiet button-small" onClick={read}>{doc.state === 'failed' ? 'Relire le document' : 'Chercher des points manquants'}</button>
-            {doc.state === 'ready' && before === null && <p className="hint">L’IA relit le document et ajoute seulement ce qui manque. Tes parties et tes résultats ne bougent pas.</p>}
+            <Link to="texte" className="button button-quiet button-small">{doc.state === 'failed' ? 'Écrire ou corriger le texte' : doc.kind === 'vocal' ? 'Corriger la transcription' : 'Corriger le texte lu'}</Link>
+            {doc.state === 'ready' && before === null && <p className="hint">Chercher ajoute seulement ce qui manque. Si l’IA a mal {doc.kind === 'vocal' ? 'entendu' : 'lu'} un passage, corrige son texte. Tes résultats ne bougent pas.</p>}
           </>
         )}
         {problem && <p className="field-error" role="alert">{problem}</p>}

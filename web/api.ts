@@ -37,19 +37,22 @@ const visible = new Set<() => Promise<void>>()
 /** Recharge tout ce qui est à l'écran, après une action qui touche plusieurs endroits. */
 export const refreshAll = () => Promise.all([...visible].map((reload) => reload()))
 
-/** Affiche tout de suite la dernière version connue, puis la rafraîchit. */
+/**
+ * Affiche tout de suite la dernière version connue, puis la rafraîchit.
+ * `fresh` : vient du serveur depuis l'ouverture de l'écran. À attendre avant de laisser modifier.
+ */
 export function useData<T>(path: string, pollWhile?: (data: T) => boolean) {
-  const [state, setState] = useState<{ path: string; data?: T; error?: ApiError }>({ path, data: cache.get(path) as T })
+  const [state, setState] = useState<{ path: string; data?: T; error?: ApiError; fresh?: boolean }>({ path, data: cache.get(path) as T })
   const reload = useCallback(async () => {
     try {
       const data = await api<T>(path)
       cache.set(path, data)
-      setState({ path, data })
+      setState({ path, data, fresh: true })
     } catch (error) {
       // Supprimé entre-temps : la copie gardée ne doit plus s'afficher.
       const gone = (error as ApiError).status === 404
       if (gone) cache.delete(path)
-      setState((previous) => ({ path, data: !gone && previous.path === path ? previous.data : undefined, error: error as ApiError }))
+      setState((previous) => ({ path, fresh: previous.path === path && previous.fresh, data: !gone && previous.path === path ? previous.data : undefined, error: error as ApiError }))
     }
   }, [path])
   useEffect(() => {
@@ -66,8 +69,8 @@ export function useData<T>(path: string, pollWhile?: (data: T) => boolean) {
     return () => clearInterval(timer)
   }, [waiting, reload])
 
-  const current = state.path === path ? state : { path, data: cache.get(path) as T, error: undefined }
-  return { data: current.data, error: current.error, reload }
+  const current = state.path === path ? state : { path, data: cache.get(path) as T, error: undefined, fresh: false }
+  return { data: current.data, error: current.error, fresh: !!current.fresh, reload }
 }
 
 export const remember = (path: string, data: unknown) => void cache.set(path, data)

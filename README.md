@@ -10,6 +10,10 @@ Elle s'installe sur l'iPhone depuis Safari (écran d'accueil).
 3. Elle écoute la récitation et classe chaque point : acquis, incomplet, inexact, oublié ou à vérifier. Un verdict sans preuve dans la transcription devient « à vérifier ».
 4. Elle fait reprendre les trous un par un, puis les ramène les jours suivants dans Réviser.
 
+À partir de 9 parties, un cours est rangé par chapitres.
+
+L'IA se trompe parfois. Un point se réécrit depuis sa fiche ou depuis une correction. Une transcription se corrige depuis le document : les points concernés sont mis à jour, sauf ceux réécrits à la main.
+
 Supprimer met à la corbeille (Réglages, Corbeille) : tout se remet pendant 30 jours, avec les résultats, puis s'efface. Relire un document ajoute les points manquants sans toucher aux autres.
 
 La lecture des vocaux demande `ffmpeg` (déjà présent sur Render).

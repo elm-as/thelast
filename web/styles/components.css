@@ -84,7 +84,7 @@
 .field { display: grid; gap: 8px; }
 .field > span, .swatches legend { font-weight: 600; }
 .field em { color: var(--ink-soft); font-style: normal; font-weight: 400; }
-.field input {
+.field input, .field textarea {
   width: 100%;
   min-height: 54px;
   padding: 0 16px;
@@ -93,8 +93,10 @@
   background: var(--sheet);
   font-size: 1.0625rem;
 }
+.field textarea { display: block; padding: 14px 16px; line-height: 1.45; resize: vertical; }
+.field .field-read { font: 400 1.125rem/1.5 var(--read); }
 .field input::placeholder { color: var(--ink-soft); opacity: 0.75; }
-.field input:focus { border-color: var(--ink); outline: none; }
+.field input:focus, .field textarea:focus { border-color: var(--ink); outline: none; }
 .field input[aria-invalid='true'] { border-color: var(--alert); }
 .field-error { color: var(--alert); font-size: 0.9375rem; font-weight: 550; }
 .hint { color: var(--ink-soft); font-size: 0.875rem; }

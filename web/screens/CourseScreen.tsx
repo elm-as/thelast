@@ -1,21 +1,16 @@
 import { useRef } from 'react'
 import { Link, useParams, useViewTransitionState } from 'react-router'
-import type { Course, CourseDoc, Verdict } from '../../shared/types.ts'
+import type { Course, CourseDoc } from '../../shared/types.ts'
 import { useData } from '../api.ts'
 import { Icon } from '../components/Icon.tsx'
-import { Marks } from '../components/Marks.tsx'
 import { LoadError } from '../components/Notice.tsx'
+import { Parts } from '../components/Parts.tsx'
 import { KIND_LABEL, day, fileSize, plural } from '../format.ts'
 import { addFiles, dismissUpload, retryUpload, useUploads } from '../uploads.ts'
 
 const ACCEPT = '.pdf,.docx,.pptx,image/*,audio/*,.m4a,.mp3,.wav,.ogg,.opus'
 
 const isReading = (doc: CourseDoc) => doc.state === 'waiting' || doc.state === 'reading'
-
-function progressLabel(marks: (Verdict | null)[]) {
-  if (!marks.some(Boolean)) return `${plural(marks.length, 'point')}, jamais récité`
-  return `${marks.filter((mark) => mark === 'acquis').length} sur ${plural(marks.length, 'point')} acquis`
-}
 
 export function CourseScreen() {
   const { id = '' } = useParams()
@@ -64,20 +59,7 @@ export function CourseScreen() {
             {!!course.sections.length && (
               <section className="group">
                 <h2>À réciter</h2>
-                <ul className="docs">
-                  {course.sections.map((section) => (
-                    <li key={section.id}>
-                      <Link to={`/cours/${id}/partie/${section.id}`} className="doc part">
-                        <span className="doc-text">
-                          <span className="part-name">{section.title}</span>
-                          <Marks marks={section.marks} />
-                          <span className="doc-meta">{progressLabel(section.marks)}</span>
-                        </span>
-                        <Icon name="suite" size={18} />
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
+                <Parts courseId={id} sections={course.sections} />
               </section>
             )}
             <section className="group">

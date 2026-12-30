@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { closeToast, restore, say, useToast } from '../trash.ts'
+import { closeToast, say, useToast } from '../trash.ts'
 
 /** Le petit message du bas, avec de quoi revenir en arrière tout de suite. */
 export function Toasts() {
@@ -14,7 +14,7 @@ export function Toasts() {
 
   const undo = async () => {
     setBusy(true)
-    await restore(toast!.undo!).catch((problem: Error) => say(problem.message, toast!.undo))
+    await toast!.undo!().catch((problem: Error) => say(problem.message, toast!.undo))
     setBusy(false)
   }
 

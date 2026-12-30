@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { secureHeaders } from 'hono/secure-headers'
-import { COVERS, TRASH_TYPES, type Cover, type MicReport, type Semester, type Status, type TrashType } from '../shared/types.ts'
+import { COVERS, TRASH_TYPES, type Cover, type DocText, type MicReport, type PointText, type Semester, type Status, type TrashType } from '../shared/types.ts'
 import { checkCode, closeSession, hasSession, openSession, requireSession, tooManyFailures } from './auth.ts'
 import { config } from './config.ts'
 import * as db from './db.ts'
@@ -166,6 +166,29 @@ api.patch('/docs/:id', small, async (c) => {
   return c.body(null, 204)
 })
 
+api.get('/docs/:id/text', (c) => {
+  if (!db.getDoc(c.req.param('id'))) return c.json({ error: 'Ce document n’existe plus.' }, 404)
+  const { text, original } = db.getDocText(c.req.param('id'))
+  return c.json({ text, original } satisfies DocText)
+})
+
+/** Elle corrige ce que l'IA a mal lu ou mal entendu, puis les points concernés sont mis à jour. */
+api.put('/docs/:id/text', bodyLimit({ maxSize: 12 * 1024 * 1024 }), async (c) => {
+  const id = c.req.param('id')
+  const body = (await c.req.json().catch(() => null)) as { text?: unknown } | null
+  const doc = db.getDoc(id)
+  if (!doc) return c.json({ error: 'Ce document n’existe plus.' }, 404)
+  if (doc.state === 'waiting' || doc.state === 'reading') return c.json({ error: 'L’IA lit encore ce document. Réessaie quand elle a fini.' }, 409)
+  const text = typeof body?.text === 'string' ? body.text.replace(/\r\n?/g, '\n').trim() : ''
+  if (text.length < 40) return c.json({ error: 'Ce texte est trop court pour en tirer des points.' }, 400)
+  if (text !== db.getDocText(id).text) {
+    db.correctDocText(id, text)
+    db.setDocState(id, 'waiting', 0)
+    void queueDoc(id)
+  }
+  return c.body(null, 202)
+})
+
 /** Relit un document : après un échec, ou pour retrouver ce qui manque sans toucher au reste. */
 api.post('/docs/:id/read', (c) => {
   const doc = db.getDoc(c.req.param('id'))
@@ -180,6 +203,27 @@ api.post('/docs/:id/read', (c) => {
 api.get('/sections/:id', (c) => {
   const detail = db.getSection(c.req.param('id'))
   return detail ? c.json(detail) : c.json({ error: 'Cette partie n’existe plus.' }, 404)
+})
+
+api.patch('/sections/:id', small, async (c) => {
+  const title = field(((await c.req.json().catch(() => null)) as { title?: unknown } | null)?.title, 160)
+  if (!title) return c.json({ error: 'Donne un nom à la partie.' }, 400)
+  return db.renameSection(c.req.param('id'), title) ? c.body(null, 204) : c.json({ error: 'Cette partie n’existe plus.' }, 404)
+})
+
+const field = (value: unknown, max: number) => (typeof value === 'string' ? value.trim().slice(0, max) : '')
+
+api.put('/points/:id', small, async (c) => {
+  const body = ((await c.req.json().catch(() => null)) ?? {}) as Record<string, unknown>
+  const values: PointText = {
+    title: field(body.title, 160),
+    question: field(body.question, 400),
+    expected: field(body.expected, 1500),
+    hint: field(body.hint, 400),
+    essential: body.essential === true,
+  }
+  if (!values.title || !values.question || !values.expected) return c.json({ error: 'Il faut un titre, une question et une réponse.' }, 400)
+  return db.updatePoint(c.req.param('id'), values) ? c.body(null, 204) : c.json({ error: 'Ce point n’existe plus.' }, 404)
 })
 
 api.get('/review', (c) => c.json(db.getReview(Date.now())))

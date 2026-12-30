@@ -64,7 +64,7 @@ function Correction({ attempt, back }: { attempt: Attempt; back: string }) {
           <Link to="reprise" className="button button-primary button-large"><Icon name="micro" />Reprendre {rework.length > 1 ? `les ${rework.length} points` : 'ce point'}</Link>
           <section className="group">
             <h2>Ce qui manque</h2>
-            <ul className="sheet cards">{rework.map((result) => <Missing key={result.point.id} result={result} />)}</ul>
+            <ul className="sheet cards">{rework.map((result) => <Missing key={result.point.id} result={result} back={back} />)}</ul>
           </section>
         </>
       ) : <p className="lead">Les {results.length} points y sont. Ils reviendront dans quelques jours, pour vérifier que ça tient.</p>}
@@ -86,7 +86,7 @@ function Correction({ attempt, back }: { attempt: Attempt; back: string }) {
   )
 }
 
-function Missing({ result: { point, verdict, missing } }: { result: Result }) {
+function Missing({ result: { point, verdict, missing }, back }: { result: Result; back: string }) {
   const [shown, setShown] = useState(false)
   return (
     <li className="card">
@@ -94,7 +94,10 @@ function Missing({ result: { point, verdict, missing } }: { result: Result }) {
       <h3>{point.title}</h3>
       {missing && <p className="card-note">{missing}</p>}
       {shown ? (
-        <div className="answer"><div className="answer-head"><h4>Ce qu’il fallait dire</h4><SpeakButton text={point.expected} label="Écouter la réponse" /></div><p>{point.expected}</p></div>
+        <>
+          <div className="answer"><div className="answer-head"><h4>Ce qu’il fallait dire</h4><SpeakButton text={point.expected} label="Écouter la réponse" /></div><p>{point.expected}</p></div>
+          <p className="card-foot"><span>Ce n’est pas ce que dit ton cours ?</span><Link to={`${back}/point/${point.id}`} aria-label={`Modifier : ${point.title}`}>Modifier</Link></p>
+        </>
       ) : <button className="button button-quiet button-small" onClick={() => setShown(true)}>Voir ce qu’il fallait dire</button>}
     </li>
   )

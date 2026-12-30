@@ -3,13 +3,13 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type {
-  Attempt, AttemptState, AttemptSummary, Course, CourseDoc, Cover, DocKind, DocState, MicReport, Point, Review,
+  Attempt, AttemptState, AttemptSummary, Course, CourseDoc, Cover, DocKind, DocState, DocText, MicReport, Point, PointText, Review,
   SavedMicReport, Section, SectionDetail, Semester, TrashItem, TrashRef, TrashType, Verdict,
 } from '../shared/types.ts'
 import { config } from './config.ts'
 import { programmeCourses } from '../shared/programme.ts'
 import { nextReview } from './schedule.ts'
-import type { Grade, NewSection } from './study.ts'
+import type { Grade, NewSection, Revision } from './study.ts'
 
 export const filesDir = join(config.dataDir, 'files')
 mkdirSync(filesDir, { recursive: true })
@@ -125,6 +125,19 @@ if (version < 3) {
     .map((table) => `ALTER TABLE ${table} ADD COLUMN deleted_at INTEGER;`).join('\n')))
 }
 
+// Version 4 : chapitres, points réécrits et textes corrigés par elle.
+// revised_from : le texte d'avant sa correction, tant que les points n'ont pas suivi.
+// read_title : le titre d'origine d'un point qu'elle a réécrit. L'IA n'y touche plus.
+if (version < 4) {
+  transaction(() => db.exec(`
+    ALTER TABLE sections ADD COLUMN chapter TEXT;
+    ALTER TABLE points ADD COLUMN read_title TEXT;
+    ALTER TABLE docs ADD COLUMN first_text TEXT;
+    ALTER TABLE docs ADD COLUMN revised_from TEXT;
+    ALTER TABLE docs ADD COLUMN note TEXT;
+  `))
+}
+
 // Ce qui est visible : ni supprimé, ni rangé dans quelque chose de supprimé.
 db.exec(`
   CREATE TEMP VIEW live_docs AS SELECT d.* FROM docs d JOIN courses c ON c.id = d.course_id
@@ -142,9 +155,10 @@ const toDoc = (row: Row): CourseDoc => ({
   state: row.state as DocState,
   progress: row.progress as number,
   error: row.error as string | null,
+  note: row.note as string | null,
 })
 
-const DOC_COLUMNS = 'id, course_id, name, kind, mime, size, created_at, state, progress, error'
+const DOC_COLUMNS = 'id, course_id, name, kind, mime, size, created_at, state, progress, error, note'
 
 const toPoint = (row: Row): Point => ({
   id: row.id as string,
@@ -199,6 +213,7 @@ function listSections(courseId?: string): Section[] {
       courseId: row.course_id as string,
       docId: row.doc_id as string,
       title: row.title as string,
+      chapter: row.chapter as string | null,
       marks: JSON.parse(row.marks as string) as (Verdict | null)[],
     }))
     .filter((section) => section.marks.length)
@@ -216,7 +231,7 @@ export function updateCourse(id: string, values: Pick<Course, 'name' | 'subject'
   )
 }
 
-export function insertDoc(courseId: string, doc: Omit<CourseDoc, 'state' | 'progress' | 'error'>, mime: string) {
+export function insertDoc(courseId: string, doc: Omit<CourseDoc, 'state' | 'progress' | 'error' | 'note'>, mime: string) {
   db.prepare('INSERT INTO docs (id, course_id, name, kind, mime, size, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
     doc.id, courseId, doc.name, doc.kind, mime, doc.size, doc.createdAt,
   )
@@ -230,24 +245,57 @@ export function getDoc(id: string) {
   return { ...toDoc(row), mime: row.mime as string, courseId: row.course_id as string, courseName: row.course_name as string }
 }
 
-export function getDocText(id: string): string {
-  const row = db.prepare('SELECT text FROM docs WHERE id = ?').get(id) as Row | undefined
-  return (row?.text as string | null) ?? ''
+export function getDocText(id: string): DocText & { revisedFrom: string | null } {
+  const row = db.prepare('SELECT text, first_text, revised_from FROM docs WHERE id = ?').get(id) as Row | undefined
+  return {
+    text: (row?.text as string | null) ?? '',
+    original: (row?.first_text as string | null) ?? null,
+    revisedFrom: (row?.revised_from as string | null) ?? null,
+  }
 }
+
+/** Sa version remplace le texte lu. Celle de l'IA est gardée, et les points suivront à la prochaine lecture. */
+export const correctDocText = (id: string, text: string) => void db.prepare(`UPDATE docs SET
+  first_text = coalesce(first_text, text), revised_from = coalesce(revised_from, text, ''), text = ? WHERE id = ?`).run(text, id)
 
 export const setDocText = (id: string, text: string) => void db.prepare('UPDATE docs SET text = ? WHERE id = ?').run(text, id)
 
 export const setDocState = (id: string, state: DocState, progress: number, error: string | null = null) =>
-  void db.prepare('UPDATE docs SET state = ?, progress = ?, error = ? WHERE id = ?').run(state, progress, error, id)
+  void db.prepare('UPDATE docs SET state = ?, progress = ?, error = ?, note = NULL WHERE id = ?').run(state, progress, error, id)
 
 export const pendingDocs = () =>
   (db.prepare("SELECT id FROM live_docs WHERE state IN ('waiting', 'reading') ORDER BY created_at").all() as Row[]).map((row) => row.id as string)
 
 export const renameDoc = (id: string, name: string) => void db.prepare('UPDATE docs SET name = ? WHERE id = ?').run(name, id)
 
+export const finishDoc = (id: string, note: string | null) =>
+  void db.prepare("UPDATE docs SET state = 'ready', progress = 1, error = NULL, note = ? WHERE id = ?").run(note, id)
+
+/** Les points d'un document que l'IA peut encore corriger : pas ceux qu'elle a réécrits elle-même. */
+export const revisablePoints = (docId: string) =>
+  (db.prepare(`SELECT p.* FROM live_points p JOIN sections s ON s.id = p.section_id
+    WHERE s.doc_id = ? AND p.read_title IS NULL ORDER BY s.position, p.position`).all(docId) as Row[]).map(toPoint)
+
+export function updatePoint(id: string, values: PointText): boolean {
+  return db.prepare(`UPDATE points SET read_title = coalesce(read_title, title), title = ?, question = ?, expected = ?, hint = ?, essential = ?
+    WHERE id = (SELECT id FROM live_points WHERE id = ?)`).run(
+    values.title, values.question, values.expected, values.hint, values.essential ? 1 : 0, id).changes > 0
+}
+
+export const renameSection = (id: string, title: string) =>
+  db.prepare('UPDATE sections SET title = ? WHERE id = (SELECT id FROM live_sections WHERE id = ?)').run(title, id).changes > 0
+
+/** Un chapitre déjà donné ne bouge plus : elle retrouve ses parties au même endroit. */
+export function saveChapters(chapters: Map<string, string>) {
+  const save = db.prepare('UPDATE sections SET chapter = ? WHERE id = ? AND chapter IS NULL')
+  transaction(() => chapters.forEach((chapter, id) => save.run(chapter, id)))
+}
+
 /** Ajoute ce qui vient d'être trouvé. Les parties déjà là gardent leurs points et leurs résultats. */
-export function saveSections(courseId: string, docId: string, sections: NewSection[]) {
+export function saveSections(courseId: string, docId: string, sections: NewSection[], revisions: Revision[] = []) {
   transaction(() => {
+    const revise = db.prepare('UPDATE points SET title = ?, question = ?, expected = ?, hint = ? WHERE id = ? AND read_title IS NULL')
+    for (const { pointId, title, question, expected, hint } of revisions) revise.run(title, question, expected, hint, pointId)
     const addSection = db.prepare('INSERT INTO sections (id, course_id, doc_id, title, position) VALUES (?, ?, ?, ?, ?)')
     const addPoint = db.prepare(`INSERT INTO points (id, section_id, position, title, question, expected, hint, essential)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
@@ -263,7 +311,7 @@ export function saveSections(courseId: string, docId: string, sections: NewSecti
       section.points.forEach((point, position) =>
         addPoint.run(randomUUID(), sectionId, first + position, point.title, point.question, point.expected, point.hint, point.essential ? 1 : 0))
     })
-    setDocState(docId, 'ready', 1)
+    db.prepare('UPDATE docs SET revised_from = NULL WHERE id = ?').run(docId)
   })
 }
 
@@ -296,10 +344,11 @@ export function getSection(id: string): SectionDetail | null {
 /**
  * Titres des points déjà relevés dans le cours, pour ne pas les relever deux fois.
  * Ceux de la corbeille comptent : elle les a écartés, ils ne doivent pas revenir seuls.
+ * Un point qu'elle a réécrit compte sous ses deux titres.
  */
 export const knownPoints = (courseId: string) =>
-  (db.prepare('SELECT p.title FROM points p JOIN sections s ON s.id = p.section_id JOIN live_docs d ON d.id = s.doc_id WHERE s.course_id = ? LIMIT 600')
-    .all(courseId) as Row[]).map((row) => row.title as string)
+  (db.prepare('SELECT p.title, p.read_title FROM points p JOIN sections s ON s.id = p.section_id JOIN live_docs d ON d.id = s.doc_id WHERE s.course_id = ? LIMIT 600')
+    .all(courseId) as Row[]).flatMap((row) => [...new Set([row.title, row.read_title])].filter(Boolean) as string[])
 
 const TABLES: Record<TrashType, string> = { cours: 'courses', document: 'docs', partie: 'sections', point: 'points' }
 
@@ -488,4 +537,4 @@ if (version === 0) {
   transaction(() =>
     programmeCourses().forEach((course, index) => insertCourse({ id: randomUUID(), ...course, createdAt: now - index })))
 }
-db.exec('PRAGMA user_version = 3')
+db.exec('PRAGMA user_version = 4')

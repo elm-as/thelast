@@ -54,7 +54,7 @@ h1, h2 { text-wrap: balance; }
 p { text-wrap: pretty; }
 ul, ol { padding: 0; list-style: none; }
 a { color: inherit; }
-button, input { font: inherit; color: inherit; }
+button, input, textarea { font: inherit; color: inherit; }
 button, a, label, summary { touch-action: manipulation; }
 button { border: 0; background: none; padding: 0; cursor: pointer; }
 img { max-width: 100%; }

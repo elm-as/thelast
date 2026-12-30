@@ -10,7 +10,8 @@ const PATH: Record<TrashType, string> = { cours: 'courses', document: 'docs', pa
 export interface Toast {
   id: number
   message: string
-  undo?: TrashRef
+  /** Ce que fait « Annuler ». */
+  undo?: () => Promise<unknown>
 }
 
 // Hors des écrans : le message suit quand la suppression ramène à la page d'avant.
@@ -23,7 +24,7 @@ function show(next: Toast | null) {
   listeners.forEach((listener) => listener())
 }
 
-export const say = (message: string, undo?: TrashRef) => show({ id: nextId++, message, undo })
+export const say = (message: string, undo?: Toast['undo']) => show({ id: nextId++, message, undo })
 export const closeToast = (id: number) => void (toast?.id === id && show(null))
 
 export const useToast = () =>
@@ -32,7 +33,7 @@ export const useToast = () =>
 /** Renvoie ce qui est vraiment parti : avec le dernier point d'une partie, c'est la partie. */
 export async function moveToTrash(type: TrashType, id: string): Promise<TrashRef> {
   const gone = await api<TrashRef>(`/${PATH[type]}/${id}`, 'DELETE')
-  say(DONE[gone.type], gone)
+  say(DONE[gone.type], () => restore(gone))
   return gone
 }
 

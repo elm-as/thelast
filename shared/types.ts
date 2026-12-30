@@ -16,6 +16,8 @@ export interface CourseDoc {
   /** Avancement de la lecture, de 0 à 1. */
   progress: number
   error: string | null
+  /** Ce que la dernière correction du texte a changé. */
+  note: string | null
 }
 
 export type Semester = 1 | 2
@@ -29,8 +31,22 @@ export interface Section {
   courseId: string
   docId: string
   title: string
+  /** Donné par l'IA quand le cours a beaucoup de parties. */
+  chapter: string | null
   /** Dernier verdict de chaque point, dans l'ordre du cours. null : jamais récité. */
   marks: (Verdict | null)[]
+}
+
+/** À partir de ce nombre de parties, un cours est rangé par chapitres. */
+export const CHAPTERS_FROM = 9
+
+/** Ce qu'elle peut réécrire dans un point. */
+export type PointText = Pick<Point, 'title' | 'question' | 'expected' | 'hint' | 'essential'>
+
+export interface DocText {
+  text: string
+  /** Le texte lu par l'IA, si elle l'a corrigé depuis. */
+  original: string | null
 }
 
 export interface Point {

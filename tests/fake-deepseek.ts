@@ -60,6 +60,23 @@ export async function startFake(port = 0, delayMs = 0): Promise<Fake> {
       const known = user.split('Extrait du cours')[0]!
       content = { parties: SECTIONS.parties.map((part) => ({ ...part, points: part.points.filter(({ titre }) => !known.includes(`- ${titre}\n`)) })) }
     }
+    // Une vraie correction, et une autre sans citation retrouvée, qui doit être écartée.
+    if (system.startsWith('Une étudiante')) {
+      const number = (title: string) => Number(user.match(new RegExp(`^(\\d+)\\. ${title}`, 'm'))?.[1])
+      const viable = user.match(/naisse (vivant[^.]*)\./g)?.at(-1)?.slice(7, -1)
+      content = { corrections: [
+        { numero: number('Conditions d’acquisition'), titre: 'Conditions d’acquisition', question: 'À quelles conditions la personnalité s’acquiert-elle ?', attendu: `Elle s’acquiert à la naissance, si l’enfant naît ${viable}.`, indice: 'À la naissance.', extrait: `à condition que l’enfant naisse ${viable}` },
+        { numero: number('L’absence'), titre: 'L’absence', question: 'Quoi ?', attendu: 'Autre chose.', indice: '', extrait: 'une citation qui ne vient de nulle part dans ce document' },
+      ] }
+    }
+    // La dernière partie est oubliée exprès.
+    if (system.startsWith('Tu ranges')) {
+      const numbers = [...user.matchAll(/^(\d+)\. /gm)].map((match) => Number(match[1]))
+      content = { chapitres: [
+        { titre: 'Titre 1 : Les personnes physiques', parties: numbers.slice(0, 5) },
+        { titre: 'Titre 2 : Les personnes morales', parties: numbers.slice(4, -1) },
+      ] }
+    }
     if (system.startsWith('Tu écoutes')) {
       const count = user.match(/^\d+\. /gm)!.length
       content = count === 1

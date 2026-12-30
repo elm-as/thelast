@@ -3,9 +3,9 @@ import { readFile } from 'node:fs/promises'
 import { UnreadableAudio, audioChunks } from './audio.ts'
 import * as db from './db.ts'
 import { DeepSeekError, askText, readPages, transcribe } from './deepseek.ts'
-import { TRASH_DAYS } from '../shared/types.ts'
+import { CHAPTERS_FROM, TRASH_DAYS } from '../shared/types.ts'
 import { filePath, removeFile } from './files.ts'
-import { extractSections, gradeRecitation, splitText, type NewSection } from './study.ts'
+import { changedPart, extractSections, gradeRecitation, headings, revisePoints, sortSections, splitText, type NewSection } from './study.ts'
 
 const PHOTO = `Recopie fidèlement tout le texte de cette photo de cours, écrit à la main ou imprimé, dans l'ordre de lecture.
 Garde les titres, les listes et les abréviations. Écris [illisible] pour un mot que tu ne peux pas lire, ne devine pas.
@@ -31,6 +31,7 @@ async function pool<T, R>(items: AsyncIterable<T> | Iterable<T>, limit: number, 
   return results
 }
 
+type Course = NonNullable<ReturnType<typeof db.getCourse>>
 type Doc = NonNullable<ReturnType<typeof db.getDoc>>
 
 async function readDoc(doc: Doc, onProgress: (progress: number) => void): Promise<string> {
@@ -67,6 +68,31 @@ const EMPTY: Record<Doc['kind'], string> = {
   vocal: 'Aucune voix audible dans ce vocal.',
 }
 
+const needsChapters = (course: Course) => course.sections.length >= CHAPTERS_FROM && course.sections.some((section) => !section.chapter)
+
+/** Range un long cours par chapitres. En cas d'échec, la liste reste entière et on réessaiera plus tard. */
+async function sortCourse(id: string) {
+  const course = db.getCourse(id)
+  if (!course || !needsChapters(course)) return
+  const started = Date.now()
+  try {
+    const plan = course.docs.flatMap((doc) => headings(db.getDocText(doc.id).text))
+    const chapters = await sortSections(course.sections, plan, course.name)
+    db.saveChapters(chapters)
+    console.log(`Cours rangé : ${course.sections.length} parties, ${new Set(chapters.values()).size} chapitres, ${Math.round((Date.now() - started) / 1000)} s`)
+  } catch (error) {
+    console.error('Chapitres', error instanceof DeepSeekError ? error.message : error)
+  }
+}
+
+const count = (number: number, word: string) => `${number} ${word}${number > 1 ? 's' : ''}`
+
+function revisionNote(updated: number, added: number) {
+  if (!updated && !added) return 'Texte enregistré. Aucun point n’avait besoin de changer.'
+  const parts = [updated && `${count(updated, 'point')} mis à jour`, added && `${updated ? added : count(added, 'point')} ${added > 1 ? 'ajoutés' : 'ajouté'}`]
+  return `Texte enregistré : ${parts.filter(Boolean).join(', ')}.`
+}
+
 async function processDoc(id: string) {
   const doc = db.getDoc(id)
   // Un document peut être demandé deux fois (relance, corbeille) : une seule lecture suffit.
@@ -75,15 +101,20 @@ async function processDoc(id: string) {
   db.setDocState(id, 'reading', 0)
   try {
     // Le texte déjà lu est gardé : après une panne, on ne repaie pas la lecture.
-    let text = db.getDocText(id)
+    let { text, revisedFrom } = db.getDocText(id)
     if (!text) {
       text = await readDoc(doc, (progress) => db.setDocState(id, 'reading', progress * 0.6))
       if (text.length < 40) throw new DeepSeekError(EMPTY[doc.kind], false)
       db.setDocText(id, text)
     }
     db.setDocState(id, 'reading', 0.6)
-    const chunks = splitText(text)
-    const known = db.knownPoints(doc.courseId)
+    // Elle a corrigé le texte : seul le passage changé compte, d'abord pour les points déjà là.
+    const changed = revisedFrom === null ? { before: '', after: text } : changedPart(revisedFrom, text)
+    const chunks = changed.after ? splitText(changed.after) : []
+    const former = chunks.length === 1 ? changed.before : ''
+    const revisable = revisedFrom ? db.revisablePoints(id) : []
+    const revisions = revisable.length ? (await pool(chunks, 3, (chunk) => revisePoints(revisable, chunk, former, doc.courseName))).flat() : []
+    const known = [...db.knownPoints(doc.courseId), ...revisions.map((revision) => revision.title)]
     let done = 0
     const parts = await pool(chunks, 3, async (chunk) => {
       const sections = await extractSections(chunk, doc.courseName, known)
@@ -93,8 +124,15 @@ async function processDoc(id: string) {
     const sections: NewSection[] = parts.flat()
     // Rien de nouveau par rapport à ce qui est déjà relevé : c'est une lecture réussie.
     if (!sections.length && !known.length) throw new DeepSeekError('Je n’ai trouvé aucune notion à apprendre dans ce document.', false)
-    // Elle a pu supprimer le document pendant la lecture.
-    if (db.getDoc(id)) db.saveSections(doc.courseId, id, sections)
+    // Supprimé pendant la lecture : il reste « en lecture », et reprendra si elle le remet.
+    if (!db.getDoc(id)) return
+    db.saveSections(doc.courseId, id, sections, revisions)
+    // Quand plusieurs documents arrivent ensemble, on range une seule fois, au dernier.
+    db.setDocState(id, 'reading', 0.98)
+    if (lastPending(doc)) await sortCourse(doc.courseId)
+    const added = sections.reduce((sum, section) => sum + section.points.length, 0)
+    const updated = new Set(revisions.map((revision) => revision.pointId)).size
+    db.finishDoc(id, revisedFrom ? revisionNote(updated, added) : null)
     console.log(`Document lu : ${doc.kind}, ${text.length} caractères, ${sections.length} parties, ${Math.round((Date.now() - started) / 1000)} s`)
   } catch (error) {
     if (!(error instanceof DeepSeekError) && !(error instanceof UnreadableAudio)) console.error('Lecture du document', error)
@@ -102,7 +140,13 @@ async function processDoc(id: string) {
       : error instanceof UnreadableAudio ? 'Ce vocal est illisible. Renvoie-le depuis Dictaphone ou WhatsApp.'
       : 'La lecture a échoué. Réessaie.'
     db.setDocState(id, 'failed', 0, message)
+    if (lastPending(doc)) await sortCourse(doc.courseId)
   }
+}
+
+function lastPending(doc: Doc) {
+  const course = db.getCourse(doc.courseId)
+  return !course?.docs.some((other) => other.id !== doc.id && (other.state === 'waiting' || other.state === 'reading'))
 }
 
 let reading: Promise<void> = Promise.resolve()
@@ -144,4 +188,5 @@ export const emptyOldTrash = () => emptyTrash(Date.now() - TRASH_DAYS * 86_400_0
 export function resumeWork() {
   for (const id of db.pendingDocs()) void queueDoc(id)
   for (const id of db.gradingAttempts()) void gradeAttempt(id)
+  for (const { id } of db.listCourses().filter(needsChapters)) reading = reading.then(() => sortCourse(id))
 }

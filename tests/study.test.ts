@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, test } from 'node:test'
-import type { Attempt, Course, CourseDoc, Review, SectionDetail, TrashItem, TrashRef } from '../shared/types.ts'
-import { startFake } from './fake-deepseek.ts'
+import type { Attempt, Course, CourseDoc, DocText, Point, Review, SectionDetail, TrashItem, TrashRef } from '../shared/types.ts'
+import { COURSE, startFake } from './fake-deepseek.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'thelast-'))
 // La base telle qu'elle est déjà en ligne (version 1), avec un cours et un document déposé.
@@ -26,7 +26,7 @@ Object.assign(process.env, {
 })
 const { app } = await import('../server/app.ts')
 const db = await import('../server/db.ts')
-const { checkGrade, splitText } = await import('../server/study.ts')
+const { changedPart, checkGrade, headings, splitText } = await import('../server/study.ts')
 const { cleanOcr } = await import('../server/deepseek.ts')
 const { nextReview } = await import('../server/schedule.ts')
 const { audioChunks } = await import('../server/audio.ts')
@@ -66,7 +66,7 @@ test('un PDF devient des parties à réciter, sans le point inventé, même apr�
   const { course, doc } = await addDoc('Cours.pdf', '%PDF-1.4 x')
   assert.equal(doc.state, 'ready')
   assert.deepEqual(course.sections.map((section) => section.marks.length), [3, 2])
-  assert.ok(!db.getDocText(doc.id).includes('｜'))
+  assert.ok(!db.getDocText(doc.id).text.includes('｜'))
 })
 
 test('une récitation est corrigée, puis programme les révisions', async () => {
@@ -201,7 +201,98 @@ test('un document supprimé pendant sa lecture reprend quand on le remet', async
   await call(`/docs/${doc.id}`, 'DELETE')
   await new Promise((resolve) => setTimeout(resolve, 300))
   await call(`/trash/document/${doc.id}/restore`, 'POST')
-  await until(() => get<Course>('/courses/c1'), (value) => value.docs.find((item) => item.id === doc.id)?.state === 'ready')
+  const course = await until(() => get<Course>('/courses/c1'), (value) => value.docs.find((item) => item.id === doc.id)?.state === 'ready')
+  assert.ok(course.sections.some((section) => section.docId === doc.id))
+})
+
+const json = (path: string, method: string, body: unknown) => call(path, method, JSON.stringify(body))
+const points = async () => {
+  const { sections } = await get<Course>('/courses/c1')
+  return (await Promise.all(sections.map((section) => get<SectionDetail>(`/sections/${section.id}`)))).flatMap((detail) => detail.points)
+}
+
+test('un point réécrit garde son résultat, et l’IA ne ramène pas l’ancien', async () => {
+  const [point] = await points() as [Point]
+  const values = { title: 'Ma définition', question: point.question, expected: 'Mes mots à moi.', hint: '', essential: false }
+  assert.equal((await json(`/points/${point.id}`, 'PUT', { ...values, expected: ' ' })).status, 400)
+  assert.equal((await json(`/points/${point.id}`, 'PUT', values)).status, 204)
+  assert.equal((await json('/points/inconnu', 'PUT', values)).status, 404)
+  const after = (await points()).find((item) => item.id === point.id)!
+  assert.deepEqual([after.title, after.expected, after.essential, after.mark, after.dueAt], ['Ma définition', 'Mes mots à moi.', false, point.mark, point.dueAt])
+  const known = db.knownPoints('c1')
+  assert.ok(known.includes(point.title) && known.includes('Ma définition'))
+
+  const { sections } = await get<Course>('/courses/c1')
+  assert.equal((await json(`/sections/${sections[0]!.id}`, 'PATCH', { title: 'Début' })).status, 204)
+  assert.equal((await get<Course>('/courses/c1')).sections[0]!.title, 'Début')
+})
+
+test('corriger un texte mal lu met à jour les points concernés, pas ceux qu’elle a réécrits', async () => {
+  const pdf = (await get<Course>('/courses/c1')).docs.find((doc) => doc.name === 'Cours.pdf')!
+  const read = await get<DocText>(`/docs/${pdf.id}/text`)
+  assert.equal(read.original, null)
+  const before = await points()
+  const text = read.text.replace('vivant et viable', 'vivant, viable et déclaré')
+  assert.notEqual(text, read.text)
+  assert.equal((await json(`/docs/${pdf.id}/text`, 'PUT', { text: 'court' })).status, 400)
+
+  // En panne, la correction n'est pas perdue : une relecture la reprend.
+  fake.failNext(400, 1)
+  assert.equal((await json(`/docs/${pdf.id}/text`, 'PUT', { text })).status, 202)
+  assert.equal((await json(`/docs/${pdf.id}/text`, 'PUT', { text })).status, 409)
+  const state = (value: Course) => value.docs.find((doc) => doc.id === pdf.id)!
+  await until(() => get<Course>('/courses/c1'), (value) => state(value).state === 'failed')
+  await call(`/docs/${pdf.id}/read`, 'POST')
+  const course = await until(() => get<Course>('/courses/c1'), (value) => state(value).state === 'ready')
+  assert.equal(state(course).note, 'Texte enregistré : 1 point mis à jour.')
+
+  const after = await points()
+  const changed = after.filter((point, index) => point.expected !== before[index]!.expected)
+  assert.deepEqual(changed.map((point) => point.expected), ['Elle s’acquiert à la naissance, si l’enfant naît vivant, viable et déclaré.'])
+  assert.deepEqual(after.map((point) => [point.id, point.mark]), before.map((point) => [point.id, point.mark]))
+  assert.equal(after[0]!.title, 'Ma définition')
+  assert.deepEqual(await get<DocText>(`/docs/${pdf.id}/text`), { text, original: read.text })
+})
+
+test('un vocal illisible peut être écrit à la main', async () => {
+  const broken = (await get<Course>('/courses/c1')).docs.find((doc) => doc.name === 'Cassé.ogg')!
+  assert.deepEqual(await get<DocText>(`/docs/${broken.id}/text`), { text: '', original: null })
+  await json(`/docs/${broken.id}/text`, 'PUT', { text: COURSE })
+  const course = await until(() => get<Course>('/courses/c1'), (value) => /ready|failed/.test(value.docs.find((doc) => doc.id === broken.id)!.state))
+  assert.equal(course.docs.find((doc) => doc.id === broken.id)!.state, 'ready')
+})
+
+test('un long cours est rangé par chapitres, et chacun garde sa place ensuite', async () => {
+  const pdf = (await get<Course>('/courses/c1')).docs.find((doc) => doc.name === 'Cours.pdf')!
+  const part = (name: string) => ({ title: name, points: [{ title: name, question: '?', expected: name, hint: '', essential: true }] })
+  assert.ok((await get<Course>('/courses/c1')).sections.every((section) => section.chapter === null))
+  db.saveSections('c1', pdf.id, Array.from({ length: 10 }, (_, index) => part(`Partie ${index}`)))
+  const { resumeWork } = await import('../server/reader.ts')
+  const sorted = (value: Course) => value.sections.every((section) => section.chapter)
+  resumeWork()
+  const first = await until(() => get<Course>('/courses/c1'), sorted)
+  const chapters = first.sections.map((section) => section.chapter)
+  assert.equal(new Set(chapters).size, 2)
+  assert.equal(chapters.at(-1), 'Titre 2 : Les personnes morales')
+  // Une partie de plus ne dérange pas les autres.
+  db.saveSections('c1', pdf.id, [part('Tardive')])
+  resumeWork()
+  const second = await until(() => get<Course>('/courses/c1'), sorted)
+  for (const section of first.sections) assert.equal(second.sections.find((item) => item.id === section.id)!.chapter, section.chapter)
+})
+
+test('le passage corrigé et le plan du cours sont retrouvés dans le texte', () => {
+  const lines = Array.from({ length: 200 }, (_, index) => `Ligne ${index} du cours.`)
+  const before = lines.join('\n')
+  const after = before.replace('Ligne 100 du', 'Ligne cent du')
+  const part = changedPart(before, after, 100)
+  assert.ok(part.after.includes('Ligne cent du cours.') && part.before.includes('Ligne 100 du cours.'))
+  assert.ok(part.after.length < 400 && part.after.startsWith('Ligne') && part.after.endsWith('cours.'))
+  assert.deepEqual(changedPart(before, before), { before: '', after: '' })
+  assert.equal(changedPart('', after).after, after)
+  assert.ok(changedPart(before, `${before}\nAjout.`).after.endsWith('Ajout.'))
+  assert.ok(changedPart('aa', 'aaa').after === 'aaa')
+  assert.deepEqual(headings('# Chapitre 1. La personne\nLe chapitre suivant parle.\nTITRE II : La famille\nPartiellement vrai\nChapitre 1. La personne'), ['Chapitre 1. La personne', 'TITRE II : La famille'])
 })
 
 test('un verdict sans preuve réelle n’est jamais affirmé', () => {
