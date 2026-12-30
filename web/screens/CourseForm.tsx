@@ -1,12 +1,15 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
-import { COVERS, type Course, type Cover, type Semester } from '../../shared/types.ts'
+import { programmeCourses } from '../../shared/programme.ts'
+import { COVERS, TRASH_DAYS, type Course, type Cover, type Semester, type TrashItem } from '../../shared/types.ts'
 import { api, remember, useData } from '../api.ts'
+import { Dialog } from '../components/Dialog.tsx'
 import { Icon } from '../components/Icon.tsx'
 import { currentShelf, rememberShelf } from '../shelf.ts'
 import { LoadError } from '../components/Notice.tsx'
 import { Volume } from '../components/Volume.tsx'
 import { plural } from '../format.ts'
+import { moveToTrash } from '../trash.ts'
 
 const COVER_NAMES: Record<Cover, string> = {
   rouge: 'Rouge', marine: 'Bleu marine', sapin: 'Vert sapin', prune: 'Prune', ardoise: 'Ardoise', ocre: 'Ocre',
@@ -55,6 +58,7 @@ function Fields({ course }: { course?: Course }) {
     <div className="screen screen-narrow">
       <Link to={back} className="back"><Icon name="retour" size={20} />{course ? course.name : 'Mes cours'}</Link>
       <h1 className="title">{course ? 'Modifier le cours' : 'Nouveau cours'}</h1>
+      {!course && <Programme onPick={(unit) => { setName(unit.name); setSubject(unit.subject); setCover(unit.cover); setSemester(unit.semester); setError('') }} />}
       <div className="form-preview" aria-hidden="true">
         <Volume name={name || 'Nom du cours'} subject={subject || 'Précision'} cover={cover} kinds={course?.docs.map((doc) => doc.kind) ?? []} />
       </div>
@@ -99,34 +103,43 @@ function Fields({ course }: { course?: Course }) {
 
 function DeleteCourse({ course }: { course: Course }) {
   const navigate = useNavigate()
-  const dialog = useRef<HTMLDialogElement>(null)
-  const [error, setError] = useState('')
-
+  const [asking, setAsking] = useState(false)
   const remove = async () => {
-    try {
-      await api(`/courses/${course.id}`, 'DELETE')
-      dialog.current?.close()
-      void navigate('/', { replace: true })
-    } catch (problem) {
-      setError((problem as Error).message)
-    }
+    await moveToTrash('cours', course.id)
+    void navigate('/', { replace: true })
   }
-
-  // Si l'écran se ferme pendant que la fenêtre est ouverte, on ne laisse pas la page bloquée derrière.
-  useEffect(() => () => dialog.current?.close(), [])
-
   return (
     <>
-      <button className="button button-danger" onClick={() => dialog.current?.showModal()}>Supprimer le cours</button>
-      <dialog ref={dialog} className="dialog" aria-labelledby="delete-title">
-        <h2 id="delete-title">Supprimer « {course.name} » ?</h2>
-        <p>{course.docs.length ? `${plural(course.docs.length, 'document')} à l’intérieur ${course.docs.length > 1 ? 'seront supprimés' : 'sera supprimé'} aussi. ` : ''}On ne peut pas revenir en arrière.</p>
-        {error && <p className="field-error" role="alert">{error}</p>}
-        <div className="dialog-actions">
-          <button className="button button-quiet" onClick={() => dialog.current?.close()}>Garder le cours</button>
-          <button className="button button-primary" onClick={remove}>Supprimer le cours</button>
-        </div>
-      </dialog>
+      <button className="button button-danger" onClick={() => setAsking(true)}>Supprimer le cours</button>
+      {asking && (
+        <Dialog title={`Supprimer « ${course.name} » ?`} action="Supprimer le cours" onConfirm={remove} onClose={() => setAsking(false)}>
+          <p>{course.docs.length ? `${plural(course.docs.length, 'document')} et tes résultats partent avec lui. ` : ''}Tu pourras le remettre depuis la corbeille pendant {TRASH_DAYS} jours.</p>
+        </Dialog>
+      )}
     </>
+  )
+}
+
+/** Une matière de l'année effacée par erreur se remet en un geste, avec ses crédits et sa couleur. */
+function Programme({ onPick }: { onPick: (course: ReturnType<typeof programmeCourses>[number]) => void }) {
+  const { data: courses } = useData<Course[]>('/courses')
+  const { data: trash } = useData<TrashItem[]>('/trash')
+  if (!courses || !trash) return null
+  const taken = new Set([...courses.map((course) => course.name), ...trash.filter((item) => item.type === 'cours').map((item) => item.title)])
+  const missing = programmeCourses().filter((course) => !taken.has(course.name))
+  const binned = trash.filter((item) => item.type === 'cours').length
+  if (!missing.length && !binned) return null
+  return (
+    <section className="group">
+      {!!binned && <p className="tip">{plural(binned, 'cours supprimé', 'cours supprimés')} dans <Link to="/corbeille">la corbeille</Link>, avec {binned > 1 ? 'leurs' : 'ses'} documents.</p>}
+      {!!missing.length && (
+        <>
+          <h2>Remettre une matière de l’année</h2>
+          <div className="chips">
+            {missing.map((course) => <button key={course.name} type="button" className={`chip cover-${course.cover}`} onClick={() => onPick(course)}><span className="dot" />{course.name}</button>)}
+          </div>
+        </>
+      )}
+    </section>
   )
 }

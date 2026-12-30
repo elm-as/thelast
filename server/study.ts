@@ -59,7 +59,7 @@ Réponds en JSON, exactement sous cette forme :
 {"parties": [{"titre": "…", "points": [{"titre": "…", "question": "…", "attendu": "…", "indice": "…", "essentiel": true, "extrait": "…"}]}]}`
 
 export async function extractSections(chunk: string, course: string, known: string[]): Promise<NewSection[]> {
-  const already = known.length ? `Points déjà relevés dans ses autres documents :\n${known.map((title) => `- ${title}`).join('\n')}\n\n` : ''
+  const already = known.length ? `Points déjà relevés dans ses documents :\n${known.map((title) => `- ${title}`).join('\n')}\n\n` : ''
   const answer = await askJson({ system: EXTRACT, user: `Matière : ${course}\n\n${already}Extrait du cours :\n"""\n${chunk}\n"""`, effort: 'low' })
   return list(answer.parties)
     .map((part) => ({

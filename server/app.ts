@@ -2,13 +2,13 @@ import { randomUUID } from 'node:crypto'
 import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { secureHeaders } from 'hono/secure-headers'
-import { COVERS, type Cover, type MicReport, type Semester, type Status } from '../shared/types.ts'
+import { COVERS, TRASH_TYPES, type Cover, type MicReport, type Semester, type Status, type TrashType } from '../shared/types.ts'
 import { checkCode, closeSession, hasSession, openSession, requireSession, tooManyFailures } from './auth.ts'
 import { config } from './config.ts'
 import * as db from './db.ts'
 import { DeepSeekError, transcribe } from './deepseek.ts'
 import { TooLarge, removeFile, saveUpload, sendFile } from './files.ts'
-import { gradeAttempt, queueDoc } from './reader.ts'
+import { emptyTrash, gradeAttempt, queueDoc, resumeWork } from './reader.ts'
 
 const MAX_AUDIO_BYTES = 8 * 1024 * 1024
 
@@ -97,20 +97,35 @@ api.put('/courses/:id', small, async (c) => {
   return c.json(db.getCourse(id))
 })
 
-api.delete('/courses/:id', async (c) => {
-  const course = db.getCourse(c.req.param('id'))
-  if (course) {
-    db.deleteCourse(course.id)
-    await Promise.all(course.docs.map((doc) => removeFile(doc.id)))
-  }
+// Supprimer met à la corbeille. La réponse dit ce qui y est parti, pour pouvoir l'annuler.
+api.delete('/courses/:id', (c) => c.json(db.trash('cours', c.req.param('id'), Date.now())))
+api.delete('/docs/:id', (c) => c.json(db.trash('document', c.req.param('id'), Date.now())))
+api.delete('/sections/:id', (c) => c.json(db.trash('partie', c.req.param('id'), Date.now())))
+api.delete('/points/:id', (c) => c.json(db.trash('point', c.req.param('id'), Date.now())))
+
+api.get('/trash', (c) => c.json(db.listTrash()))
+
+api.post('/trash/:type/:id/restore', (c) => {
+  const type = c.req.param('type') as TrashType
+  if (!TRASH_TYPES.includes(type) || !db.restore({ type, id: c.req.param('id') }))
+    return c.json({ error: 'Cet élément a été effacé pour de bon.' }, 404)
+  // Une lecture ou une correction a pu s'arrêter à cause de la suppression.
+  resumeWork()
   return c.body(null, 204)
 })
+
+api.delete('/trash', async (c) => {
+  await emptyTrash(Date.now())
+  return c.body(null, 204)
+})
+
+const cleanName = (name: string) => name.replace(/[\p{Cc}/\\]/gu, '').trim()
 
 /** Le fichier arrive brut dans le corps : il va droit sur le disque sans remplir la mémoire. */
 api.post('/courses/:id/docs', async (c) => {
   const course = db.getCourse(c.req.param('id'))
   if (!course) return c.json({ error: 'Ce cours n’existe plus.' }, 404)
-  const name = (c.req.query('name') ?? '').replace(/[\p{Cc}/\\]/gu, '').trim().slice(-160) || 'Document'
+  const name = cleanName(c.req.query('name') ?? '').slice(-160) || 'Document'
   const body = c.req.raw.body
   if (!body) return c.json({ error: 'Le fichier est vide.' }, 400)
 
@@ -139,20 +154,23 @@ api.get('/docs/:id', async (c) => {
   return file || c.json({ error: 'Ce document n’existe plus.' }, 404)
 })
 
-api.delete('/docs/:id', async (c) => {
+/** L'extension reste celle du fichier : elle sert à le lire et à l'ouvrir. */
+api.patch('/docs/:id', small, async (c) => {
   const doc = db.getDoc(c.req.param('id'))
-  if (doc) {
-    db.deleteDoc(doc.id)
-    await removeFile(doc.id)
-  }
+  if (!doc) return c.json({ error: 'Ce document n’existe plus.' }, 404)
+  const body = (await c.req.json().catch(() => null)) as { name?: unknown } | null
+  const name = typeof body?.name === 'string' ? cleanName(body.name).slice(0, 150) : ''
+  if (!name) return c.json({ error: 'Donne un nom au document.' }, 400)
+  const extension = doc.name.match(/\.[a-z0-9]{1,5}$/i)?.[0] ?? ''
+  db.renameDoc(doc.id, name.toLowerCase().endsWith(extension.toLowerCase()) ? name : name + extension)
   return c.body(null, 204)
 })
 
-/** Relance la lecture d'un document qui a échoué, ou qui n'avait rien apporté de nouveau. */
+/** Relit un document : après un échec, ou pour retrouver ce qui manque sans toucher au reste. */
 api.post('/docs/:id/read', (c) => {
   const doc = db.getDoc(c.req.param('id'))
   if (!doc) return c.json({ error: 'Ce document n’existe plus.' }, 404)
-  if (doc.state === 'failed' || (doc.state === 'ready' && !db.hasSections(doc.id))) {
+  if (doc.state === 'failed' || doc.state === 'ready') {
     db.setDocState(doc.id, 'waiting', 0)
     void queueDoc(doc.id)
   }
@@ -162,11 +180,6 @@ api.post('/docs/:id/read', (c) => {
 api.get('/sections/:id', (c) => {
   const detail = db.getSection(c.req.param('id'))
   return detail ? c.json(detail) : c.json({ error: 'Cette partie n’existe plus.' }, 404)
-})
-
-api.delete('/points/:id', (c) => {
-  db.deletePoint(c.req.param('id'))
-  return c.body(null, 204)
 })
 
 api.get('/review', (c) => c.json(db.getReview(Date.now())))
@@ -185,6 +198,11 @@ api.post('/attempts', small, async (c) => {
 api.get('/attempts/:id', (c) => {
   const attempt = db.getAttempt(c.req.param('id'))
   return attempt ? c.json(attempt) : c.json({ error: 'Cette récitation n’existe plus.' }, 404)
+})
+
+api.delete('/attempts/:id', (c) => {
+  db.dropAttempt(c.req.param('id'))
+  return c.body(null, 204)
 })
 
 const audioBody = bodyLimit({ maxSize: MAX_AUDIO_BYTES, onError: (c) => c.json({ error: 'Cet enregistrement est trop long.' }, 413) })

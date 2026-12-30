@@ -127,6 +127,8 @@
 .dialog::backdrop { background: rgb(15 12 20 / 0.55); }
 .dialog h2 { margin-bottom: 8px; font-size: 1.25rem; font-weight: 700; line-height: 1.25; }
 .dialog p { color: var(--ink-soft); }
+.dialog .field { margin-top: 14px; }
+.dialog .field-error { margin-top: 12px; color: var(--alert); }
 .dialog-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
 .dialog-actions .button { flex: 1 1 auto; }
 
@@ -219,3 +221,25 @@
 .tab { position: relative; }
 .badge { position: absolute; top: 4px; left: calc(50% + 8px); min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--rouge); color: #fff; font-size: 0.75rem; font-weight: 700; line-height: 20px; text-align: center; }
 @media (min-width: 860px) { .badge { position: static; margin-left: auto; } }
+
+/* Message du bas, avec « Annuler » */
+.toasts { position: fixed; inset: auto 12px calc(var(--tabbar) + 12px); z-index: 20; display: grid; justify-items: center; pointer-events: none; }
+.toast {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: min(440px, 100%);
+  min-height: 52px;
+  padding: 4px 6px 4px 18px;
+  border-radius: 12px;
+  background: var(--ink);
+  color: var(--desk);
+  font-weight: 550;
+  pointer-events: auto;
+  animation: monter 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.toast button { flex: none; min-height: 44px; padding: 0 14px; font-weight: 700; text-decoration: underline; text-decoration-color: var(--stabilo); text-decoration-thickness: 3px; text-underline-offset: 5px; }
+.toast :focus-visible { outline-color: var(--stabilo); }
+@keyframes monter { from { transform: translateY(16px); opacity: 0; } }
+@media (min-width: 860px) { .toasts { inset: auto 24px 24px 260px; } }

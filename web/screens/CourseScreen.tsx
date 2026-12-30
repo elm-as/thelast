@@ -6,7 +6,7 @@ import { Icon } from '../components/Icon.tsx'
 import { Marks } from '../components/Marks.tsx'
 import { LoadError } from '../components/Notice.tsx'
 import { KIND_LABEL, day, fileSize, plural } from '../format.ts'
-import { addFiles, dismissUpload, useUploads } from '../uploads.ts'
+import { addFiles, dismissUpload, retryUpload, useUploads } from '../uploads.ts'
 
 const ACCEPT = '.pdf,.docx,.pptx,image/*,audio/*,.m4a,.mp3,.wav,.ogg,.opus'
 
@@ -106,6 +106,7 @@ export function CourseScreen() {
                       ? <span className="field-error" role="alert">{upload.error}</span>
                       : <progress value={upload.progress} aria-label={`Envoi de ${upload.name}`} />}
                   </span>
+                  {upload.canRetry && upload.error && <button className="button button-quiet button-small" onClick={() => retryUpload(upload.id)}>Réessayer</button>}
                   {upload.error && (
                     <button className="round" onClick={() => dismissUpload(upload.id)} aria-label={`Retirer ${upload.name} de la liste`}>
                       <Icon name="non" size={20} />

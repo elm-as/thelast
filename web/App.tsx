@@ -14,6 +14,7 @@ import { ReciteScreen } from './screens/ReciteScreen.tsx'
 import { ReviewScreen } from './screens/ReviewScreen.tsx'
 import { SectionScreen } from './screens/SectionScreen.tsx'
 import { SettingsScreen } from './screens/SettingsScreen.tsx'
+import { TrashScreen } from './screens/TrashScreen.tsx'
 
 const router = createBrowserRouter([
   {
@@ -31,6 +32,7 @@ const router = createBrowserRouter([
       { path: '/reviser', element: <ReviewScreen /> },
       { path: '/micro', element: <MicScreen /> },
       { path: '/reglages', element: <SettingsScreen /> },
+      { path: '/corbeille', element: <TrashScreen /> },
       { path: '/installer', element: <InstallScreen /> },
       { path: '*', element: <Navigate to="/" replace /> },
     ],

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync } from 'node:fs'
+import { existsSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -32,7 +32,7 @@ test('l’étagère contient déjà le programme de l’année', async () => {
   }
 })
 
-test('un cours se crée, reçoit un PDF, le rend par morceaux, puis se supprime', async () => {
+test('un cours se crée, reçoit un PDF, le rend par morceaux, se renomme, puis se supprime sans être perdu', async () => {
   const course = await (await call('/api/courses', json({ name: ' Obligations ', subject: 'L2', cover: 'marine' }))).json()
   assert.equal(course.name, 'Obligations')
 
@@ -49,8 +49,29 @@ test('un cours se crée, reçoit un PDF, le rend par morceaux, puis se supprime'
   assert.equal(await (await call(`/api/docs/${doc.id}`)).text(), content)
   assert.equal((await call(`/api/docs/${doc.id}`, { headers: { range: 'bytes=999-' } })).status, 416)
 
-  assert.equal((await call(`/api/courses/${course.id}`, { method: 'DELETE' })).status, 204)
+  const rename = (name: string) => call(`/api/docs/${doc.id}`, { method: 'PATCH', body: JSON.stringify({ name }) })
+  assert.equal((await rename('  ')).status, 400)
+  assert.equal((await rename('La personnalité')).status, 204)
+  assert.equal((await (await call(`/api/courses/${course.id}`)).json()).docs[0].name, 'La personnalité.pdf')
+
+  const removed = await (await call(`/api/courses/${course.id}`, { method: 'DELETE' })).json()
+  assert.deepEqual(removed, { type: 'cours', id: course.id })
   assert.equal((await call(`/api/docs/${doc.id}`)).status, 404)
+  assert.equal((await call(`/api/courses/${course.id}`)).status, 404)
+  const [item] = await (await call('/api/trash')).json()
+  assert.deepEqual([item.title, item.count], ['Obligations', 1])
+
+  assert.equal((await call(`/api/trash/cours/${course.id}/restore`, { method: 'POST' })).status, 204)
+  assert.equal(await (await call(`/api/docs/${doc.id}`)).text(), content)
+
+  // Vider la corbeille efface vraiment, fichier compris.
+  await call(`/api/courses/${course.id}`, { method: 'DELETE' })
+  const file = join(process.env.DATA_DIR!, 'files', doc.id)
+  assert.ok(existsSync(file))
+  assert.equal((await call('/api/trash', { method: 'DELETE' })).status, 204)
+  assert.ok(!existsSync(file))
+  assert.equal((await call(`/api/trash/cours/${course.id}/restore`, { method: 'POST' })).status, 404)
+  assert.equal((await call('/api/trash/users/x/restore', { method: 'POST' })).status, 404)
 })
 
 test('un faux PDF est refusé et ne reste pas dans le cours', async () => {

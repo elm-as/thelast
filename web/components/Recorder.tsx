@@ -1,14 +1,31 @@
 import { useCallback, useEffect, useState } from 'react'
 import { VOICE_LEVEL, type MicCapture } from '../audio/capture.ts'
 import type { useRecitation } from '../useRecitation.ts'
+import { Dialog } from './Dialog.tsx'
 import { Icon } from './Icon.tsx'
 import { MicFailed } from './MicFailed.tsx'
 import { VoiceStroke } from './VoiceStroke.tsx'
 
 const PAGE_MS = 36_000
 
+type Recitation = ReturnType<typeof useRecitation>
+
 /** Le bas de l'écran pendant toute une récitation : commencer, parler, envoyer, réessayer. */
-export function Recorder({ recitation, label }: { recitation: ReturnType<typeof useRecitation>; label: string }) {
+export function Recorder({ recitation, label }: { recitation: Recitation; label: string }) {
+  const { leaving, stage } = recitation
+  return (
+    <div className="recorder">
+      <Controls recitation={recitation} label={label} />
+      {leaving && (
+        <Dialog title="Abandonner ta récitation ?" action="Abandonner" keep={stage.name === 'recording' ? 'Continuer' : 'La garder'} onConfirm={leaving.leave} onClose={leaving.stay}>
+          <p>Ce que tu viens de dire sera perdu.{stage.name === 'recording' && ' Le micro tourne encore, tu peux continuer.'}</p>
+        </Dialog>
+      )}
+    </div>
+  )
+}
+
+function Controls({ recitation, label }: { recitation: Recitation; label: string }) {
   const { stage, start, finish, cancel, resend } = recitation
   switch (stage.name) {
     case 'ready':
@@ -36,6 +53,7 @@ export function Recorder({ recitation, label }: { recitation: ReturnType<typeof 
         <section className="stack" role="alert">
           <p className="tip">{stage.message} Ta récitation est gardée : ne ferme pas l’app et renvoie-la.</p>
           <button className="button button-primary button-large" onClick={resend}>Renvoyer</button>
+          <button className="button button-small button-plain" onClick={cancel}>Abandonner</button>
         </section>
       )
   }

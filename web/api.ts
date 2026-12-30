@@ -32,6 +32,10 @@ export async function api<T>(path: string, method = 'GET', body?: unknown): Prom
 }
 
 const cache = new Map<string, unknown>()
+const visible = new Set<() => Promise<void>>()
+
+/** Recharge tout ce qui est à l'écran, après une action qui touche plusieurs endroits. */
+export const refreshAll = () => Promise.all([...visible].map((reload) => reload()))
 
 /** Affiche tout de suite la dernière version connue, puis la rafraîchit. */
 export function useData<T>(path: string, pollWhile?: (data: T) => boolean) {
@@ -42,10 +46,17 @@ export function useData<T>(path: string, pollWhile?: (data: T) => boolean) {
       cache.set(path, data)
       setState({ path, data })
     } catch (error) {
-      setState((previous) => ({ path, data: previous.path === path ? previous.data : undefined, error: error as ApiError }))
+      // Supprimé entre-temps : la copie gardée ne doit plus s'afficher.
+      const gone = (error as ApiError).status === 404
+      if (gone) cache.delete(path)
+      setState((previous) => ({ path, data: !gone && previous.path === path ? previous.data : undefined, error: error as ApiError }))
     }
   }, [path])
-  useEffect(() => void reload(), [reload])
+  useEffect(() => {
+    void reload()
+    visible.add(reload)
+    return () => void visible.delete(reload)
+  }, [reload])
 
   // Tant que l'IA travaille, on redemande où elle en est.
   const waiting = !!pollWhile && state.path === path && !!state.data && pollWhile(state.data)

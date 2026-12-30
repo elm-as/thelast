@@ -3,6 +3,7 @@ import { useEffect } from 'react'
 import type { Review } from '../../shared/types.ts'
 import { useData } from '../api.ts'
 import { Icon, type IconName } from './Icon.tsx'
+import { Toasts } from './Toasts.tsx'
 
 const TABS: { to: string; icon: IconName; label: string }[] = [
   { to: '/', icon: 'cours', label: 'Cours' },
@@ -25,13 +26,14 @@ export function Layout() {
         {TABS.map(({ to, icon, label }) => (
           <NavLink key={to} to={to}
             className={({ isActive }) =>
-              isActive || (to === '/' && /^\/(cours|recitations)/.test(pathname)) || (to === '/reglages' && pathname === '/micro') ? 'tab is-active' : 'tab'}>
+              isActive || (to === '/' && /^\/(cours|recitations)/.test(pathname)) || (to === '/reglages' && /^\/(micro|corbeille|installer)/.test(pathname)) ? 'tab is-active' : 'tab'}>
             <Icon name={icon} />
             <span className="tab-label">{label}</span>
             {to === '/reviser' && due > 0 && <span className="badge">{due > 99 ? '99+' : due}<span className="visually-hidden"> points à revoir</span></span>}
           </NavLink>
         ))}
       </nav>
+      <Toasts />
       <ScrollRestoration />
     </div>
   )

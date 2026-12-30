@@ -110,6 +110,25 @@ export interface Review {
   nextAt: number | null
 }
 
+export const TRASH_TYPES = ['cours', 'document', 'partie', 'point'] as const
+export type TrashType = (typeof TRASH_TYPES)[number]
+
+export interface TrashRef {
+  type: TrashType
+  id: string
+}
+
+export interface TrashItem extends TrashRef {
+  title: string
+  /** Le cours ou la partie d'où il vient. Vide pour un cours. */
+  place: string
+  /** Documents d'un cours, points d'une partie. */
+  count: number
+  deletedAt: number
+}
+
+export const TRASH_DAYS = 30
+
 export interface Status {
   ai: boolean
   audioMinutesToday: number

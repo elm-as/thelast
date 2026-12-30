@@ -3,7 +3,8 @@ import { readFile } from 'node:fs/promises'
 import { UnreadableAudio, audioChunks } from './audio.ts'
 import * as db from './db.ts'
 import { DeepSeekError, askText, readPages, transcribe } from './deepseek.ts'
-import { filePath } from './files.ts'
+import { TRASH_DAYS } from '../shared/types.ts'
+import { filePath, removeFile } from './files.ts'
 import { extractSections, gradeRecitation, splitText, type NewSection } from './study.ts'
 
 const PHOTO = `Recopie fidèlement tout le texte de cette photo de cours, écrit à la main ou imprimé, dans l'ordre de lecture.
@@ -68,7 +69,8 @@ const EMPTY: Record<Doc['kind'], string> = {
 
 async function processDoc(id: string) {
   const doc = db.getDoc(id)
-  if (!doc) return
+  // Un document peut être demandé deux fois (relance, corbeille) : une seule lecture suffit.
+  if (!doc || (doc.state !== 'waiting' && doc.state !== 'reading')) return
   const started = Date.now()
   db.setDocState(id, 'reading', 0)
   try {
@@ -81,7 +83,7 @@ async function processDoc(id: string) {
     }
     db.setDocState(id, 'reading', 0.6)
     const chunks = splitText(text)
-    const known = db.knownPoints(doc.courseId, id)
+    const known = db.knownPoints(doc.courseId)
     let done = 0
     const parts = await pool(chunks, 3, async (chunk) => {
       const sections = await extractSections(chunk, doc.courseName, known)
@@ -89,7 +91,7 @@ async function processDoc(id: string) {
       return sections
     })
     const sections: NewSection[] = parts.flat()
-    // Rien de nouveau par rapport aux autres documents : c'est une lecture réussie.
+    // Rien de nouveau par rapport à ce qui est déjà relevé : c'est une lecture réussie.
     if (!sections.length && !known.length) throw new DeepSeekError('Je n’ai trouvé aucune notion à apprendre dans ce document.', false)
     // Elle a pu supprimer le document pendant la lecture.
     if (db.getDoc(id)) db.saveSections(doc.courseId, id, sections)
@@ -111,9 +113,12 @@ export function queueDoc(id: string) {
   return reading
 }
 
+const grading = new Set<string>()
+
 export async function gradeAttempt(id: string) {
   const attempt = db.getAttempt(id)
-  if (!attempt || attempt.state !== 'grading') return
+  if (!attempt || attempt.state !== 'grading' || grading.has(id)) return
+  grading.add(id)
   const points = db.getAttemptPoints(id)
   const started = Date.now()
   try {
@@ -125,10 +130,17 @@ export async function gradeAttempt(id: string) {
   } catch (error) {
     if (!(error instanceof DeepSeekError)) console.error('Correction', error)
     db.failAttempt(id, error instanceof DeepSeekError ? error.message : 'La correction a échoué. Réessaie.')
+  } finally {
+    grading.delete(id)
   }
 }
 
-/** Après un redémarrage du serveur, on reprend ce qui était en cours. */
+/** Efface pour de bon, fichiers compris. */
+export const emptyTrash = (before: number) => Promise.all(db.purge(before).map(removeFile))
+
+export const emptyOldTrash = () => emptyTrash(Date.now() - TRASH_DAYS * 86_400_000)
+
+/** Après un redémarrage ou une sortie de corbeille, on reprend ce qui était en cours. */
 export function resumeWork() {
   for (const id of db.pendingDocs()) void queueDoc(id)
   for (const id of db.gradingAttempts()) void gradeAttempt(id)

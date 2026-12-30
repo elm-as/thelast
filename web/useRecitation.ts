@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useBlocker } from 'react-router'
 import { api } from './api.ts'
 import { MicCapture, type MicError, type MicProblem } from './audio/capture.ts'
 
@@ -48,6 +49,13 @@ class Sender {
       await api(`/attempts/${this.attempt}/chunks/${position}`, 'POST', wav)
       this.waiting.shift()
     }
+  }
+
+  /** Elle abandonne : ce qui est déjà parti ne doit pas revenir comme une récitation à corriger. */
+  async discard() {
+    this.waiting = []
+    await this.working?.catch(() => {})
+    if (this.attempt) await api(`/attempts/${this.attempt}`, 'DELETE').catch(() => {})
   }
 
   async finish(): Promise<string> {
@@ -128,11 +136,39 @@ export function useRecitation(target: Target, onDone: (attemptId: string) => voi
     return () => clearInterval(timer)
   }, [recording, finish])
 
-  const cancel = () => {
+  const drop = () => {
     capture.current?.dispose()
     capture.current = null
+    void sender.current?.discard()
     setStage({ name: 'ready' })
   }
 
-  return { stage, start, finish, cancel, resend: send }
+  // Tant que sa voix n'est pas arrivée, quitter l'écran la perdrait : on demande d'abord.
+  const held = recording || stage.name === 'unsent'
+  const [cancelling, setCancelling] = useState(false)
+  const blocker = useBlocker(held)
+  useEffect(() => {
+    if (held) {
+      const warn = (event: BeforeUnloadEvent) => event.preventDefault()
+      window.addEventListener('beforeunload', warn)
+      return () => window.removeEventListener('beforeunload', warn)
+    }
+    setCancelling(false)
+    if (blocker.state === 'blocked') blocker.reset()
+  }, [held, blocker])
+
+  const leaving = held && (cancelling || blocker.state === 'blocked') ? {
+    stay: () => {
+      setCancelling(false)
+      if (blocker.state === 'blocked') blocker.reset()
+    },
+    leave: () => {
+      if (blocker.state === 'blocked') blocker.proceed()
+      drop()
+    },
+  } : null
+
+  const cancel = () => (capture.current?.elapsedMs ?? 0) < 5000 && recording ? drop() : setCancelling(true)
+
+  return { stage, start, finish, cancel, resend: send, leaving }
 }

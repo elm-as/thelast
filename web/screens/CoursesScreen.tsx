@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import { Link, useViewTransitionState } from 'react-router'
-import type { Course, Semester } from '../../shared/types.ts'
+import type { Course, Semester, TrashItem } from '../../shared/types.ts'
 import { useData } from '../api.ts'
 import { Icon } from '../components/Icon.tsx'
 import { LoadError } from '../components/Notice.tsx'
 import { currentShelf, rememberShelf } from '../shelf.ts'
 import { Volume } from '../components/Volume.tsx'
+import { plural } from '../format.ts'
 
 function VolumeLink({ course }: { course: Course }) {
   const to = `/cours/${course.id}`
@@ -21,6 +22,7 @@ function VolumeLink({ course }: { course: Course }) {
 
 export function CoursesScreen() {
   const { data: courses, error, reload } = useData<Course[]>('/courses')
+  const { data: trash } = useData<TrashItem[]>('/trash')
   const [shelf, setShelf] = useState(currentShelf)
   const shelves: (Semester | null)[] = courses?.some((course) => !course.semester) ? [1, 2, null] : [1, 2]
   const current = shelves.includes(shelf) ? shelf : 1
@@ -62,6 +64,7 @@ export function CoursesScreen() {
       )}
       {!!courses?.length && !visible?.length && <p className="lead">Aucun cours dans ce semestre.</p>}
       {!!visible?.length && <ul className="shelf">{visible.map((course) => <VolumeLink key={course.id} course={course} />)}</ul>}
+      {!!trash?.length && <Link to="/corbeille" className="button button-small button-plain shelf-trash"><Icon name="corbeille" size={20} />Corbeille, {plural(trash.length, 'élément')}</Link>}
     </div>
   )
 }

@@ -1,63 +1,109 @@
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
-import type { Course, CourseDoc } from '../../shared/types.ts'
+import { TRASH_DAYS, type Course, type CourseDoc } from '../../shared/types.ts'
 import { api, useData } from '../api.ts'
+import { Dialog } from '../components/Dialog.tsx'
 import { Icon } from '../components/Icon.tsx'
-import { LoadError, Notice } from '../components/Notice.tsx'
+import { LoadError } from '../components/Notice.tsx'
 import { isIOS, isStandalone } from '../device.ts'
-import { KIND_LABEL, day, fileSize } from '../format.ts'
+import { KIND_LABEL, day, fileSize, plural } from '../format.ts'
+import { moveToTrash } from '../trash.ts'
+
+const EXTENSION = /\.[a-z0-9]{1,5}$/i
+
+const isReading = (doc: CourseDoc) => doc.state === 'waiting' || doc.state === 'reading'
 
 export function DocScreen() {
   const { id = '', docId = '' } = useParams()
   const navigate = useNavigate()
-  const { data: course, error, reload } = useData<Course>(`/courses/${id}`)
-  const [confirming, setConfirming] = useState(false)
-  const [problem, setProblem] = useState('')
+  const { data: course, error, reload } = useData<Course>(`/courses/${id}`, (value) => value.docs.some((item) => item.id === docId && isReading(item)))
+  const [asking, setAsking] = useState<'delete' | 'rename' | null>(null)
+  const [name, setName] = useState('')
   const doc = course?.docs.find((item) => item.id === docId)
 
   const remove = async () => {
-    try {
-      await api(`/docs/${docId}`, 'DELETE')
-      void navigate(`/cours/${id}`, { replace: true })
-    } catch (failure) {
-      setProblem((failure as Error).message)
-    }
+    await moveToTrash('document', docId)
+    void navigate(`/cours/${id}`, { replace: true })
   }
-
-  const readAgain = () =>
-    api(`/docs/${docId}/read`, 'POST').then(() => navigate(`/cours/${id}`, { replace: true }), (failure: Error) => setProblem(failure.message))
+  const rename = async () => {
+    await api(`/docs/${docId}`, 'PATCH', { name })
+    await reload()
+    setAsking(null)
+  }
 
   return (
     <div className="screen screen-narrow">
       <Link to={`/cours/${id}`} className="back"><Icon name="retour" size={20} />{course?.name ?? 'Cours'}</Link>
       {error && <LoadError message={error.message} onRetry={reload} />}
-      {course && !doc && <p className="lead">Ce document n’existe plus.</p>}
-      {doc && (
+      {course && !doc && <p className="lead">Ce document n’existe plus. S’il a été supprimé, il est peut-être dans <Link to="/corbeille">la corbeille</Link>.</p>}
+      {course && doc && (
         <>
-          <h1 className="title title-doc">{doc.name}</h1>
+          <div className="title-row">
+            <h1 className="title title-doc">{doc.name}</h1>
+            <button className="round" aria-label="Renommer le document" onClick={() => { setName(doc.name.replace(EXTENSION, '')); setAsking('rename') }}><Icon name="modifier" size={22} /></button>
+          </div>
           <p className="lead">{KIND_LABEL[doc.kind]} · {fileSize(doc.size)} · ajouté le {day(doc.createdAt)}</p>
-          {doc.state === 'failed' && (
-            <Notice action={<button className="button button-quiet button-small" onClick={readAgain}>Relire</button>}>{doc.error}</Notice>
-          )}
-          {doc.state === 'ready' && !course?.sections.some((section) => section.docId === doc.id) && (
-            <Notice action={<button className="button button-quiet button-small" onClick={readAgain}>Relire</button>}>Ce document répète tes autres documents : il n’a pas ajouté de point. Relis-le si tu en as supprimé un depuis.</Notice>
-          )}
           <DocView key={doc.id} doc={doc} />
-          {problem && <p className="field-error" role="alert">{problem}</p>}
-          {confirming ? (
-            <div className="confirm">
-              <p>Supprimer ce document ? Ses parties à réciter et leurs résultats partiront avec. On ne peut pas revenir en arrière.</p>
-              <div className="dialog-actions">
-                <button className="button button-quiet" onClick={() => setConfirming(false)}>Garder</button>
-                <button className="button button-primary" onClick={remove}>Supprimer</button>
-              </div>
-            </div>
-          ) : (
-            <button className="button button-danger" onClick={() => setConfirming(true)}>Supprimer le document</button>
-          )}
+          <Reading doc={doc} count={course.sections.filter((section) => section.docId === doc.id).reduce((sum, section) => sum + section.marks.length, 0)} reload={reload} />
+          <button className="button button-danger" onClick={() => setAsking('delete')}>Supprimer le document</button>
         </>
       )}
+      {doc && asking === 'delete' && (
+        <Dialog title="Supprimer ce document ?" action="Supprimer le document" onConfirm={remove} onClose={() => setAsking(null)}>
+          <p>Ses parties à réciter et leurs résultats partent avec lui. Tu pourras le remettre depuis la corbeille pendant {TRASH_DAYS} jours.</p>
+        </Dialog>
+      )}
+      {doc && asking === 'rename' && (
+        <Dialog title="Renommer le document" action="Renommer" onConfirm={rename} onClose={() => setAsking(null)}>
+          <label className="field"><span className="visually-hidden">Nom du document</span><input value={name} onChange={(event) => setName(event.target.value)} maxLength={150} enterKeyHint="done" autoFocus /></label>
+        </Dialog>
+      )}
     </div>
+  )
+}
+
+/** Ce que l'IA a tiré du document, et de quoi retrouver un point effacé ou oublié. */
+function Reading({ doc, count, reload }: { doc: CourseDoc; count: number; reload: () => Promise<void> }) {
+  const [before, setBefore] = useState<number | null>(null)
+  const [problem, setProblem] = useState('')
+
+  const read = async () => {
+    setProblem('')
+    setBefore(null)
+    try {
+      await api(`/docs/${doc.id}/read`, 'POST')
+      await reload()
+      setBefore(count)
+    } catch (failure) {
+      setProblem((failure as Error).message)
+    }
+  }
+
+  const found = before === null ? 0 : count - before
+  return (
+    <section className="group">
+      <h2>Points à savoir</h2>
+      <div className="sheet reading" role="status">
+        {isReading(doc) ? (
+          <>
+            <p>{doc.state === 'waiting' ? 'En attente de lecture' : doc.progress < 0.6 ? 'Lecture en cours' : 'Recherche des points à savoir'}</p>
+            <progress value={doc.progress} aria-label={`Lecture de ${doc.name}`} />
+            <p className="hint">Tu peux quitter l’app, la lecture continue.</p>
+          </>
+        ) : (
+          <>
+            {doc.state === 'failed' ? <p className="field-error">{doc.error}</p>
+              : before !== null && found > 0 ? <p>{plural(found, 'point ajouté', 'points ajoutés')} dans ce cours.</p>
+              : before !== null ? <p>Rien de nouveau dans ce document. Si tu cherches quelque chose que tu as supprimé, regarde dans <Link to="/corbeille">la corbeille</Link>.</p>
+              : count ? <p>{plural(count, 'point tiré', 'points tirés')} de ce document.</p>
+              : <p>Aucun point ne vient de ce document : il répète tes autres documents, ou tu as tout retiré.</p>}
+            <button className="button button-quiet button-small" onClick={read}>{doc.state === 'failed' ? 'Relire le document' : 'Chercher des points manquants'}</button>
+            {doc.state === 'ready' && before === null && <p className="hint">L’IA relit le document et ajoute seulement ce qui manque. Tes parties et tes résultats ne bougent pas.</p>}
+          </>
+        )}
+        {problem && <p className="field-error" role="alert">{problem}</p>}
+      </div>
+    </section>
   )
 }
 

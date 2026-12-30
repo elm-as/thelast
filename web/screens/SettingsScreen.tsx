@@ -1,6 +1,8 @@
+import { useState } from 'react'
 import { Link } from 'react-router'
-import type { SavedMicReport, Status } from '../../shared/types.ts'
+import type { SavedMicReport, Status, TrashItem } from '../../shared/types.ts'
 import { SESSION_LOST, api, useData } from '../api.ts'
+import { Dialog } from '../components/Dialog.tsx'
 import { Icon } from '../components/Icon.tsx'
 import { LoadError } from '../components/Notice.tsx'
 import { isStandalone } from '../device.ts'
@@ -9,6 +11,9 @@ import { dayAndTime, seconds } from '../format.ts'
 export function SettingsScreen() {
   const status = useData<Status>('/status')
   const reports = useData<SavedMicReport[]>('/mic-reports')
+
+  const { data: trash } = useData<TrashItem[]>('/trash')
+  const [leaving, setLeaving] = useState(false)
 
   const leave = async () => {
     await api('/session', 'DELETE').catch(() => {})
@@ -36,6 +41,7 @@ export function SettingsScreen() {
               <span className="row-value">{status.data.audioMinutesToday.toLocaleString('fr-FR')} min sur {status.data.audioMinutesPerDay}</span>
             </div>
           )}
+          <Link to="/corbeille" className="row"><span className="row-main">Corbeille</span><span className="row-value">{trash?.length ? trash.length : trash && 'Vide'}</span><Icon name="suite" size={18} /></Link>
         </div>
       </section>
 
@@ -48,7 +54,12 @@ export function SettingsScreen() {
         </div>
       </section>
 
-      <button className="button button-quiet" onClick={leave}>Se déconnecter</button>
+      <button className="button button-quiet" onClick={() => setLeaving(true)}>Se déconnecter</button>
+      {leaving && (
+        <Dialog title="Se déconnecter ?" action="Se déconnecter" keep="Rester" onConfirm={leave} onClose={() => setLeaving(false)}>
+          <p>Il faudra le code d’accès pour revenir. Tes cours ne bougent pas.</p>
+        </Dialog>
+      )}
     </div>
   )
 }

@@ -1,4 +1,4 @@
-import type { Cover } from '../shared/types.ts'
+import type { Cover } from './types.ts'
 
 type Unit = [name: string, credits: number]
 

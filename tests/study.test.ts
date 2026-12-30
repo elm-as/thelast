@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, test } from 'node:test'
-import type { Attempt, Course, CourseDoc, Review, SectionDetail } from '../shared/types.ts'
+import type { Attempt, Course, CourseDoc, Review, SectionDetail, TrashItem, TrashRef } from '../shared/types.ts'
 import { startFake } from './fake-deepseek.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'thelast-'))
@@ -134,6 +134,74 @@ test('supprimer un document retire ses parties, et relire un autre les retrouve'
   await call(`/docs/${vocal.id}/read`, 'POST')
   const again = await until(() => get<Course>('/courses/c1'), (value) => value.sections.length > 0)
   assert.equal(again.sections[0]!.docId, vocal.id)
+})
+
+test('la corbeille : un point, une partie et un document reviennent avec leurs résultats', async () => {
+  const course = () => get<Course>('/courses/c1')
+  const restore = (type: string, id: string) => call(`/trash/${type}/${id}/restore`, 'POST')
+  // Le PDF supprimé au test précédent revient avec ses récitations.
+  const pdf = (await get<TrashItem[]>('/trash')).find((item) => item.title === 'Cours.pdf')!
+  assert.equal((await restore('document', pdf.id)).status, 204)
+  const [first, second] = (await course()).sections.filter((section) => section.docId === pdf.id)
+  assert.deepEqual(first!.marks, ['acquis', 'incomplet', 'oublie'])
+
+  const later = Date.now() + 40 * 86_400_000
+  const due = db.getReview(later).total
+  const points = (await get<SectionDetail>(`/sections/${first!.id}`)).points
+  await call(`/points/${points[2]!.id}`, 'DELETE')
+  const after = await get<SectionDetail>(`/sections/${first!.id}`)
+  assert.equal(after.points.length, 2)
+  assert.equal(after.attempts[0]!.total, 2)
+  assert.equal(db.getReview(later).total, due - 1)
+  assert.equal((await call('/attempts', 'POST', JSON.stringify({ pointId: points[2]!.id }))).status, 404)
+  // Ce qu'elle a écarté ne revient pas tout seul avec un autre document.
+  assert.ok(db.knownPoints('c1').includes(points[2]!.title))
+  await restore('point', points[2]!.id)
+  assert.deepEqual((await get<SectionDetail>(`/sections/${first!.id}`)).section.marks, ['acquis', 'incomplet', 'oublie'])
+
+  // Retirer le dernier point retire la partie, et la réponse le dit.
+  const [a, b] = (await get<SectionDetail>(`/sections/${second!.id}`)).points
+  await call(`/points/${a!.id}`, 'DELETE')
+  const last = (await (await call(`/points/${b!.id}`, 'DELETE')).json()) as TrashRef
+  assert.deepEqual(last, { type: 'partie', id: second!.id })
+  assert.equal((await call(`/sections/${second!.id}`)).status, 404)
+  await restore('partie', second!.id)
+  assert.equal((await get<SectionDetail>(`/sections/${second!.id}`)).points.length, 1)
+  await restore('point', a!.id)
+})
+
+test('relire un document retrouve ce qui a été effacé, sans toucher au reste', async () => {
+  const course = () => get<Course>('/courses/c1')
+  const pdf = (await course()).docs.find((doc) => doc.name === 'Cours.pdf')!
+  const vocal = (await course()).docs.find((doc) => doc.name === 'Amphi.ogg')!
+  await call(`/docs/${vocal.id}`, 'DELETE')
+  const [first, second] = (await course()).sections
+  const gone = (await get<SectionDetail>(`/sections/${first!.id}`)).points[1]!
+  await call(`/points/${gone.id}`, 'DELETE')
+  await call(`/sections/${second!.id}`, 'DELETE')
+  await call('/trash', 'DELETE')
+  await call(`/docs/${pdf.id}/read`, 'POST')
+  const again = await until(course, (value) => value.docs.find((doc) => doc.id === pdf.id)!.state === 'ready')
+  assert.deepEqual(again.sections.map((section) => section.marks), [['acquis', 'oublie', null], [null, null]])
+  assert.equal(again.sections[0]!.id, first!.id)
+})
+
+test('la corbeille se vide seule après 30 jours, pas avant', async () => {
+  const { sections } = await get<Course>('/courses/c1')
+  await call(`/sections/${sections[1]!.id}`, 'DELETE')
+  db.purge(Date.now() - 30 * 86_400_000)
+  assert.equal(db.listTrash().length, 1)
+  db.purge(Date.now())
+  assert.equal(db.listTrash().length, 0)
+})
+
+test('un document supprimé pendant sa lecture reprend quand on le remet', async () => {
+  const name = 'Interrompu.pdf'
+  const doc = (await (await call(`/courses/c1/docs?name=${name}`, 'POST', '%PDF-1.4 y')).json()) as CourseDoc
+  await call(`/docs/${doc.id}`, 'DELETE')
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  await call(`/trash/document/${doc.id}/restore`, 'POST')
+  await until(() => get<Course>('/courses/c1'), (value) => value.docs.find((item) => item.id === doc.id)?.state === 'ready')
 })
 
 test('un verdict sans preuve réelle n’est jamais affirmé', () => {

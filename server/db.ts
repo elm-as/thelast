@@ -4,10 +4,10 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type {
   Attempt, AttemptState, AttemptSummary, Course, CourseDoc, Cover, DocKind, DocState, MicReport, Point, Review,
-  SavedMicReport, Section, SectionDetail, Semester, Verdict,
+  SavedMicReport, Section, SectionDetail, Semester, TrashItem, TrashRef, TrashType, Verdict,
 } from '../shared/types.ts'
 import { config } from './config.ts'
-import { programmeCourses } from './programme.ts'
+import { programmeCourses } from '../shared/programme.ts'
 import { nextReview } from './schedule.ts'
 import type { Grade, NewSection } from './study.ts'
 
@@ -119,6 +119,20 @@ if (version < 2) {
   `))
 }
 
+// Version 3 : la corbeille. Rien n'est effacé tout de suite, tout peut être remis.
+if (version < 3) {
+  transaction(() => db.exec(['courses', 'docs', 'sections', 'points']
+    .map((table) => `ALTER TABLE ${table} ADD COLUMN deleted_at INTEGER;`).join('\n')))
+}
+
+// Ce qui est visible : ni supprimé, ni rangé dans quelque chose de supprimé.
+db.exec(`
+  CREATE TEMP VIEW live_docs AS SELECT d.* FROM docs d JOIN courses c ON c.id = d.course_id
+    WHERE d.deleted_at IS NULL AND c.deleted_at IS NULL;
+  CREATE TEMP VIEW live_sections AS SELECT s.* FROM sections s JOIN live_docs d ON d.id = s.doc_id WHERE s.deleted_at IS NULL;
+  CREATE TEMP VIEW live_points AS SELECT p.* FROM points p JOIN live_sections s ON s.id = p.section_id WHERE p.deleted_at IS NULL;
+`)
+
 const toDoc = (row: Row): CourseDoc => ({
   id: row.id as string,
   name: row.name as string,
@@ -157,26 +171,26 @@ const toCourse = (row: Row, docs: CourseDoc[], sections: Section[]): Course => (
 
 export function listCourses(): Course[] {
   const byCourse = new Map<string, CourseDoc[]>()
-  for (const row of db.prepare(`SELECT ${DOC_COLUMNS} FROM docs ORDER BY created_at`).all() as Row[]) {
+  for (const row of db.prepare(`SELECT ${DOC_COLUMNS} FROM live_docs ORDER BY created_at`).all() as Row[]) {
     const id = row.course_id as string
     byCourse.set(id, [...(byCourse.get(id) ?? []), toDoc(row)])
   }
-  const rows = db.prepare('SELECT * FROM courses ORDER BY created_at DESC').all() as Row[]
+  const rows = db.prepare('SELECT * FROM courses WHERE deleted_at IS NULL ORDER BY created_at DESC').all() as Row[]
   const sections = Map.groupBy(listSections(), (section) => section.courseId)
   return rows.map((row) => toCourse(row, byCourse.get(row.id as string) ?? [], sections.get(row.id as string) ?? []))
 }
 
 export function getCourse(id: string): Course | null {
-  const row = db.prepare('SELECT * FROM courses WHERE id = ?').get(id) as Row | undefined
+  const row = db.prepare('SELECT * FROM courses WHERE id = ? AND deleted_at IS NULL').get(id) as Row | undefined
   if (!row) return null
-  const docs = db.prepare(`SELECT ${DOC_COLUMNS} FROM docs WHERE course_id = ? ORDER BY created_at`).all(id) as Row[]
+  const docs = db.prepare(`SELECT ${DOC_COLUMNS} FROM live_docs WHERE course_id = ? ORDER BY created_at`).all(id) as Row[]
   return toCourse(row, docs.map(toDoc), listSections(id))
 }
 
 function listSections(courseId?: string): Section[] {
   const rows = db.prepare(`
-    SELECT s.*, (SELECT json_group_array(mark) FROM (SELECT mark FROM points WHERE section_id = s.id ORDER BY position)) AS marks
-    FROM sections s JOIN docs d ON d.id = s.doc_id
+    SELECT s.*, (SELECT json_group_array(mark) FROM (SELECT mark FROM live_points WHERE section_id = s.id ORDER BY position)) AS marks
+    FROM live_sections s JOIN docs d ON d.id = s.doc_id
     ${courseId ? 'WHERE s.course_id = ?' : ''} ORDER BY d.created_at, s.position
   `).all(...(courseId ? [courseId] : [])) as Row[]
   return rows
@@ -191,7 +205,7 @@ function listSections(courseId?: string): Section[] {
 }
 
 export function insertCourse(course: Omit<Course, 'docs' | 'sections'>) {
-  db.prepare('INSERT INTO courses VALUES (?, ?, ?, ?, ?, ?)').run(
+  db.prepare('INSERT INTO courses (id, name, subject, cover, semester, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(
     course.id, course.name, course.subject, course.cover, course.semester, course.createdAt,
   )
 }
@@ -200,10 +214,6 @@ export function updateCourse(id: string, values: Pick<Course, 'name' | 'subject'
   db.prepare('UPDATE courses SET name = ?, subject = ?, cover = ?, semester = ? WHERE id = ?').run(
     values.name, values.subject, values.cover, values.semester, id,
   )
-}
-
-export function deleteCourse(id: string) {
-  db.prepare('DELETE FROM courses WHERE id = ?').run(id)
 }
 
 export function insertDoc(courseId: string, doc: Omit<CourseDoc, 'state' | 'progress' | 'error'>, mime: string) {
@@ -215,7 +225,7 @@ export function insertDoc(courseId: string, doc: Omit<CourseDoc, 'state' | 'prog
 export function getDoc(id: string) {
   const row = db.prepare(`
     SELECT ${DOC_COLUMNS.replace(/(\w+)/g, 'd.$1')}, c.name AS course_name
-    FROM docs d JOIN courses c ON c.id = d.course_id WHERE d.id = ?`).get(id) as Row | undefined
+    FROM live_docs d JOIN courses c ON c.id = d.course_id WHERE d.id = ?`).get(id) as Row | undefined
   if (!row) return null
   return { ...toDoc(row), mime: row.mime as string, courseId: row.course_id as string, courseName: row.course_name as string }
 }
@@ -231,32 +241,40 @@ export const setDocState = (id: string, state: DocState, progress: number, error
   void db.prepare('UPDATE docs SET state = ?, progress = ?, error = ? WHERE id = ?').run(state, progress, error, id)
 
 export const pendingDocs = () =>
-  (db.prepare("SELECT id FROM docs WHERE state IN ('waiting', 'reading') ORDER BY created_at").all() as Row[]).map((row) => row.id as string)
+  (db.prepare("SELECT id FROM live_docs WHERE state IN ('waiting', 'reading') ORDER BY created_at").all() as Row[]).map((row) => row.id as string)
 
+export const renameDoc = (id: string, name: string) => void db.prepare('UPDATE docs SET name = ? WHERE id = ?').run(name, id)
+
+/** Ajoute ce qui vient d'être trouvé. Les parties déjà là gardent leurs points et leurs résultats. */
 export function saveSections(courseId: string, docId: string, sections: NewSection[]) {
   transaction(() => {
-    db.prepare('DELETE FROM sections WHERE doc_id = ?').run(docId)
-    const addSection = db.prepare('INSERT INTO sections VALUES (?, ?, ?, ?, ?)')
+    const addSection = db.prepare('INSERT INTO sections (id, course_id, doc_id, title, position) VALUES (?, ?, ?, ?, ?)')
     const addPoint = db.prepare(`INSERT INTO points (id, section_id, position, title, question, expected, hint, essential)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+    const same = db.prepare('SELECT id FROM live_sections WHERE doc_id = ? AND title = ? COLLATE NOCASE')
+    const nextSection = db.prepare('SELECT coalesce(max(position), -1) + 1 AS position FROM sections WHERE doc_id = ?')
+    const nextPoint = db.prepare('SELECT coalesce(max(position), -1) + 1 AS position FROM points WHERE section_id = ?')
+    // On cherche avant d'ajouter : deux parties du même nom dans une seule lecture restent séparées.
+    const existing = sections.map((section) => (same.get(docId, section.title) as Row | undefined)?.id as string | undefined)
     sections.forEach((section, index) => {
-      const sectionId = randomUUID()
-      addSection.run(sectionId, courseId, docId, section.title, index)
+      const sectionId = existing[index] ?? randomUUID()
+      if (!existing[index]) addSection.run(sectionId, courseId, docId, section.title, (nextSection.get(docId) as Row).position!)
+      const first = (nextPoint.get(sectionId) as Row).position as number
       section.points.forEach((point, position) =>
-        addPoint.run(randomUUID(), sectionId, position, point.title, point.question, point.expected, point.hint, point.essential ? 1 : 0))
+        addPoint.run(randomUUID(), sectionId, first + position, point.title, point.question, point.expected, point.hint, point.essential ? 1 : 0))
     })
     setDocState(docId, 'ready', 1)
   })
 }
 
 export function getSection(id: string): SectionDetail | null {
-  const row = db.prepare('SELECT s.course_id, c.name, c.cover FROM sections s JOIN courses c ON c.id = s.course_id WHERE s.id = ?').get(id) as Row | undefined
+  const row = db.prepare('SELECT s.course_id, c.name, c.cover FROM live_sections s JOIN courses c ON c.id = s.course_id WHERE s.id = ?').get(id) as Row | undefined
   const section = row && listSections(row.course_id as string).find((item) => item.id === id)
   if (!section) return null
-  const points = db.prepare('SELECT * FROM points WHERE section_id = ? ORDER BY position').all(id) as Row[]
+  const points = db.prepare('SELECT * FROM live_points WHERE section_id = ? ORDER BY position').all(id) as Row[]
   const attempts = db.prepare(`
     SELECT a.id, a.state, a.created_at, count(p.point_id) AS total, coalesce(sum(p.verdict = 'acquis'), 0) AS acquired
-    FROM attempts a JOIN attempt_points p ON p.attempt_id = a.id
+    FROM attempts a JOIN attempt_points p ON p.attempt_id = a.id JOIN live_points l ON l.id = p.point_id
     WHERE a.section_id = ? AND a.whole = 1
       AND (a.state != 'recording' OR EXISTS (SELECT 1 FROM attempt_chunks k WHERE k.attempt_id = a.id AND k.text != ''))
     GROUP BY a.id ORDER BY a.created_at DESC LIMIT 12`).all(id) as Row[]
@@ -275,20 +293,68 @@ export function getSection(id: string): SectionDetail | null {
   }
 }
 
-/** Titres des points tirés des autres documents du cours, pour ne pas les relever deux fois. */
-export const knownPoints = (courseId: string, exceptDocId: string) =>
-  (db.prepare('SELECT p.title FROM points p JOIN sections s ON s.id = p.section_id WHERE s.course_id = ? AND s.doc_id != ? LIMIT 600')
-    .all(courseId, exceptDocId) as Row[]).map((row) => row.title as string)
+/**
+ * Titres des points déjà relevés dans le cours, pour ne pas les relever deux fois.
+ * Ceux de la corbeille comptent : elle les a écartés, ils ne doivent pas revenir seuls.
+ */
+export const knownPoints = (courseId: string) =>
+  (db.prepare('SELECT p.title FROM points p JOIN sections s ON s.id = p.section_id JOIN live_docs d ON d.id = s.doc_id WHERE s.course_id = ? LIMIT 600')
+    .all(courseId) as Row[]).map((row) => row.title as string)
 
-export const hasSections = (docId: string) => !!db.prepare('SELECT 1 FROM sections WHERE doc_id = ? LIMIT 1').get(docId)
+const TABLES: Record<TrashType, string> = { cours: 'courses', document: 'docs', partie: 'sections', point: 'points' }
 
-export const deletePoint = (id: string) => void db.prepare('DELETE FROM points WHERE id = ?').run(id)
+/** Met à la corbeille et dit ce qui y est parti : retirer le dernier point d'une partie retire la partie. */
+export function trash(type: TrashType, id: string, now: number): TrashRef {
+  if (type === 'point') {
+    const siblings = db.prepare('SELECT id, section_id FROM live_points WHERE section_id = (SELECT section_id FROM live_points WHERE id = ?)').all(id) as Row[]
+    if (siblings.length === 1) return trash('partie', siblings[0]!.section_id as string, now)
+  }
+  db.prepare(`UPDATE ${TABLES[type]} SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL`).run(now, id)
+  return { type, id }
+}
+
+export const restore = ({ type, id }: TrashRef) =>
+  db.prepare(`UPDATE ${TABLES[type]} SET deleted_at = NULL WHERE id = ?`).run(id).changes > 0
+
+/** Un élément rangé dans quelque chose de supprimé n'apparaît pas : il faut d'abord remettre ce qui le contient. */
+export function listTrash(): TrashItem[] {
+  const rows = db.prepare(`
+    SELECT 'cours' AS type, c.id, c.name AS title, '' AS place, c.deleted_at,
+      (SELECT count(*) FROM docs d WHERE d.course_id = c.id AND d.deleted_at IS NULL) AS count
+      FROM courses c WHERE c.deleted_at IS NOT NULL
+    UNION ALL SELECT 'document', d.id, d.name, c.name, d.deleted_at, 0
+      FROM docs d JOIN courses c ON c.id = d.course_id WHERE d.deleted_at IS NOT NULL AND c.deleted_at IS NULL
+    UNION ALL SELECT 'partie', s.id, s.title, c.name, s.deleted_at,
+      (SELECT count(*) FROM points p WHERE p.section_id = s.id AND p.deleted_at IS NULL)
+      FROM sections s JOIN live_docs d ON d.id = s.doc_id JOIN courses c ON c.id = s.course_id WHERE s.deleted_at IS NOT NULL
+    UNION ALL SELECT 'point', p.id, p.title, s.title, p.deleted_at, 0
+      FROM points p JOIN live_sections s ON s.id = p.section_id WHERE p.deleted_at IS NOT NULL
+    ORDER BY deleted_at DESC`).all() as Row[]
+  return rows.map((row) => ({
+    type: row.type as TrashType,
+    id: row.id as string,
+    title: row.title as string,
+    place: row.place as string,
+    count: row.count as number,
+    deletedAt: row.deleted_at as number,
+  }))
+}
+
+/** Efface pour de bon ce qui a été supprimé avant cette date. Renvoie les fichiers à retirer du disque. */
+export function purge(before: number): string[] {
+  const files = db.prepare(`SELECT d.id FROM docs d JOIN courses c ON c.id = d.course_id
+    WHERE d.deleted_at <= ? OR c.deleted_at <= ?`).all(before, before) as Row[]
+  transaction(() => {
+    for (const table of Object.values(TABLES)) db.prepare(`DELETE FROM ${table} WHERE deleted_at <= ?`).run(before)
+  })
+  return files.map((row) => row.id as string)
+}
 
 /** Toute une partie, ou un seul point quand on reprend ce qui manquait. */
 export function createAttempt(target: { sectionId?: string; pointId?: string }): string | null {
   const rows = (target.pointId !== undefined
-    ? db.prepare('SELECT id, section_id FROM points WHERE id = ?').all(target.pointId)
-    : db.prepare('SELECT id, section_id FROM points WHERE section_id = ?').all(target.sectionId ?? '')) as Row[]
+    ? db.prepare('SELECT id, section_id FROM live_points WHERE id = ?').all(target.pointId)
+    : db.prepare('SELECT id, section_id FROM live_points WHERE section_id = ?').all(target.sectionId ?? '')) as Row[]
   if (!rows.length) return null
   const id = randomUUID()
   transaction(() => {
@@ -303,6 +369,9 @@ export function createAttempt(target: { sectionId?: string; pointId?: string }):
 export const saveChunk = (attemptId: string, position: number, text: string) =>
   void db.prepare('INSERT OR REPLACE INTO attempt_chunks VALUES (?, ?, ?)').run(attemptId, position, text)
 
+/** Abandonnée avant la fin : il n'y a rien à corriger. */
+export const dropAttempt = (id: string) => void db.prepare("DELETE FROM attempts WHERE id = ? AND state = 'recording'").run(id)
+
 export const startGrading = (id: string) =>
   db.prepare("UPDATE attempts SET state = 'grading', error = NULL WHERE id = ? AND state IN ('recording', 'failed')").run(id).changes > 0
 
@@ -313,14 +382,14 @@ export const gradingAttempts = () =>
   (db.prepare("SELECT id FROM attempts WHERE state = 'grading'").all() as Row[]).map((row) => row.id as string)
 
 export const getAttemptPoints = (id: string) =>
-  (db.prepare('SELECT p.* FROM attempt_points a JOIN points p ON p.id = a.point_id WHERE a.attempt_id = ? ORDER BY p.position').all(id) as Row[]).map(toPoint)
+  (db.prepare('SELECT p.* FROM attempt_points a JOIN live_points p ON p.id = a.point_id WHERE a.attempt_id = ? ORDER BY p.position').all(id) as Row[]).map(toPoint)
 
 export function getAttempt(id: string): Attempt | null {
-  const row = db.prepare(`SELECT a.*, s.title, s.course_id FROM attempts a JOIN sections s ON s.id = a.section_id WHERE a.id = ?`).get(id) as Row | undefined
+  const row = db.prepare(`SELECT a.*, s.title, s.course_id FROM attempts a JOIN live_sections s ON s.id = a.section_id WHERE a.id = ?`).get(id) as Row | undefined
   if (!row) return null
   const chunks = db.prepare('SELECT text FROM attempt_chunks WHERE attempt_id = ? ORDER BY position').all(id) as Row[]
   const results = db.prepare(`
-    SELECT p.*, a.verdict, a.evidence, a.missing FROM attempt_points a JOIN points p ON p.id = a.point_id
+    SELECT p.*, a.verdict, a.evidence, a.missing FROM attempt_points a JOIN live_points p ON p.id = a.point_id
     WHERE a.attempt_id = ? AND a.verdict IS NOT NULL ORDER BY p.position`).all(id) as Row[]
   return {
     id,
@@ -357,21 +426,17 @@ export function saveGrades(attemptId: string, grades: Grade[], now: number) {
 }
 
 export function getReview(now: number, limit = 15): Review {
-  const from = 'FROM points p JOIN sections s ON s.id = p.section_id JOIN courses c ON c.id = s.course_id'
+  const from = 'FROM live_points p JOIN sections s ON s.id = p.section_id JOIN courses c ON c.id = s.course_id'
   // Les essentiels d'abord, puis les plus en retard.
   const rows = db.prepare(`SELECT p.*, c.name AS course_name, c.cover ${from}
     WHERE p.due_at <= ? ORDER BY p.essential DESC, p.due_at, p.position LIMIT ?`).all(now, limit) as Row[]
-  const { total } = db.prepare('SELECT count(*) AS total FROM points WHERE due_at <= ?').get(now) as { total: number }
-  const { next } = db.prepare('SELECT min(due_at) AS next FROM points WHERE due_at > ?').get(now) as { next: number | null }
+  const { total } = db.prepare('SELECT count(*) AS total FROM live_points WHERE due_at <= ?').get(now) as { total: number }
+  const { next } = db.prepare('SELECT min(due_at) AS next FROM live_points WHERE due_at > ?').get(now) as { next: number | null }
   return {
     points: rows.map((row) => ({ ...toPoint(row), courseName: row.course_name as string, cover: row.cover as Cover })),
     total,
     nextAt: next,
   }
-}
-
-export function deleteDoc(id: string) {
-  db.prepare('DELETE FROM docs WHERE id = ?').run(id)
 }
 
 export function insertMicReport(id: string, report: MicReport, createdAt: number) {
@@ -423,4 +488,4 @@ if (version === 0) {
   transaction(() =>
     programmeCourses().forEach((course, index) => insertCourse({ id: randomUUID(), ...course, createdAt: now - index })))
 }
-db.exec('PRAGMA user_version = 2')
+db.exec('PRAGMA user_version = 3')

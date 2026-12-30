@@ -1,17 +1,24 @@
 import { useState } from 'react'
-import { Link, useParams } from 'react-router'
-import type { Point, SectionDetail } from '../../shared/types.ts'
-import { api, useData } from '../api.ts'
+import { Link, useNavigate, useParams } from 'react-router'
+import { TRASH_DAYS, type Point, type SectionDetail, type TrashRef } from '../../shared/types.ts'
+import { useData } from '../api.ts'
+import { Dialog } from '../components/Dialog.tsx'
 import { Icon } from '../components/Icon.tsx'
 import { Marks } from '../components/Marks.tsx'
 import { LoadError } from '../components/Notice.tsx'
 import { SpeakButton } from '../components/SpeakButton.tsx'
 import { dayAndTime, plural } from '../format.ts'
+import { moveToTrash, say } from '../trash.ts'
 
 export function SectionScreen() {
   const { id = '', sectionId = '' } = useParams()
   const { data, error, reload } = useData<SectionDetail>(`/sections/${sectionId}`)
+  const navigate = useNavigate()
   const [reading, setReading] = useState(false)
+  const [asking, setAsking] = useState(false)
+
+  const leaveIfGone = (gone: TrashRef) => gone.type === 'partie' ? void navigate(`/cours/${id}`, { replace: true }) : void reload()
+  const remove = async () => leaveIfGone(await moveToTrash('partie', sectionId))
 
   return (
     <div className="screen screen-narrow">
@@ -24,7 +31,7 @@ export function SectionScreen() {
           <p className="lead">{plural(data.points.length, 'point')} à savoir redire{data.section.marks.some(Boolean) && `, ${data.section.marks.filter((mark) => mark === 'acquis').length} acquis`}.</p>
           <Link to="reciter" className="button button-primary button-large"><Icon name="micro" />Réciter cette partie</Link>
           <button className="button button-quiet" aria-expanded={reading} onClick={() => setReading(!reading)}>{reading ? 'Cacher la fiche' : 'Relire la fiche'}</button>
-          {reading && <ul className="sheet cards">{data.points.map((point) => <PointCard key={point.id} point={point} onRemoved={reload} />)}</ul>}
+          {reading && <ul className="sheet cards">{data.points.map((point) => <PointCard key={point.id} point={point} onRemoved={leaveIfGone} />)}</ul>}
           {!!data.attempts.length && (
             <section className="group">
               <h2>Tes récitations</h2>
@@ -38,16 +45,28 @@ export function SectionScreen() {
               </div>
             </section>
           )}
+          <button className="button button-danger" onClick={() => setAsking(true)}>Supprimer la partie</button>
+          {asking && (
+            <Dialog title="Supprimer cette partie ?" action="Supprimer la partie" onConfirm={remove} onClose={() => setAsking(false)}>
+              <p>{plural(data.points.length, 'point')} et tes résultats partent avec elle. Tu pourras la remettre depuis la corbeille pendant {TRASH_DAYS} jours.</p>
+            </Dialog>
+          )}
         </div>
       )}
     </div>
   )
 }
 
-function PointCard({ point, onRemoved }: { point: Point; onRemoved: () => void }) {
-  const [confirming, setConfirming] = useState(false)
-  const [error, setError] = useState('')
-  const remove = () => api(`/points/${point.id}`, 'DELETE').then(onRemoved, (problem: Error) => setError(problem.message))
+function PointCard({ point, onRemoved }: { point: Point; onRemoved: (gone: TrashRef) => void }) {
+  const [busy, setBusy] = useState(false)
+  // Pas de question ici : c'est un petit geste, et « Annuler » s'affiche aussitôt.
+  const remove = () => {
+    setBusy(true)
+    moveToTrash('point', point.id).then(onRemoved, (problem: Error) => {
+      say(problem.message)
+      setBusy(false)
+    })
+  }
   return (
     <li className="card">
       <div className="answer-head">
@@ -57,11 +76,8 @@ function PointCard({ point, onRemoved }: { point: Point; onRemoved: () => void }
       <p className="card-text">{point.expected}</p>
       <p className="card-foot">
         <span>{point.essential ? 'Essentiel' : 'Secondaire'}</span>
-        {confirming
-          ? <span><button onClick={() => setConfirming(false)}>Garder</button><button className="danger" onClick={remove}>Retirer</button></span>
-          : <button onClick={() => setConfirming(true)}>Pas utile</button>}
+        <button onClick={remove} disabled={busy} aria-label={`Pas utile : ${point.title}`}>Pas utile</button>
       </p>
-      {error && <p className="field-error" role="alert">{error}</p>}
     </li>
   )
 }
