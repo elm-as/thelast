@@ -10,7 +10,7 @@ Elle s'installe sur l'iPhone depuis Safari (écran d'accueil).
 3. Elle écoute la récitation et classe chaque point : acquis, incomplet, inexact, oublié ou à vérifier. Un verdict sans preuve dans la transcription devient « à vérifier ».
 4. Elle fait reprendre les trous un par un, puis les ramène les jours suivants dans Réviser.
 
-À partir de 9 parties, un cours est rangé par chapitres.
+À partir de 9 parties, un cours est rangé par chapitres. Ils se renomment, se réunissent, et les parties se déplacent de l'un à l'autre.
 
 L'IA se trompe parfois. Un point se réécrit depuis sa fiche ou depuis une correction. Une transcription se corrige depuis le document : les points concernés sont mis à jour, sauf ceux réécrits à la main.
 

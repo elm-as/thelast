@@ -267,3 +267,24 @@ textarea.passage { overflow: hidden; border-left-color: var(--ink); outline: non
 .save-bar { display: grid; gap: 10px; padding: 12px 0; }
 .save-bar.is-on { position: sticky; bottom: var(--tabbar); z-index: 5; background: var(--desk); }
 @media (min-width: 860px) { .save-bar.is-on { bottom: 0; } }
+
+/* Modifier les chapitres */
+.group-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 4px; }
+.group-head h2 { margin: 0; }
+.group-head a { display: grid; place-items: center; min-height: 44px; color: var(--ink-soft); font-size: 0.9375rem; font-weight: 600; text-decoration: none; }
+.chapter-edit { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 8px 10px 16px; }
+.chapter .chapter-edit .round { display: grid; width: 44px; min-height: 44px; padding: 0; }
+.chapter .round .icon { transform: none; }
+.pick { display: flex; align-items: center; gap: 14px; min-height: 52px; padding: 10px 16px; border-top: 1px solid var(--line); line-height: 1.3; overflow-wrap: anywhere; cursor: pointer; }
+.pick input { flex: none; width: 22px; height: 22px; margin: 0; accent-color: var(--rouge); }
+.pick mark { background: none; color: inherit; }
+.pick:has(:checked) mark { background: linear-gradient(var(--stabilo), var(--stabilo)) 0 58% / 100% 78% no-repeat; color: var(--on-stabilo); box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.pick:has(:focus-visible) { outline: 3px solid var(--ink); outline-offset: -3px; }
+.targets { max-height: 46dvh; margin: 12px -24px 0; overflow-y: auto; }
+.targets .pick { padding: 10px 24px; }
+.dialog .dialog-note { margin-top: 12px; }
+.save-bar.pair { display: flex; }
+.save-bar.pair .button { padding: 0 14px; white-space: nowrap; }
+.save-bar.pair .button-primary { flex: 2; }
+.shell:has(.save-bar.is-on) .toasts { bottom: calc(var(--tabbar) + 90px); }
+@media (min-width: 860px) { .shell:has(.save-bar.is-on) .toasts { bottom: 100px; } }

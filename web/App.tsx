@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Navigate, RouterProvider, createBrowserRouter } from 'react-router'
 import { SESSION_LOST, api, forgetAll } from './api.ts'
 import { Layout } from './components/Layout.tsx'
+import { ChaptersScreen } from './screens/ChaptersScreen.tsx'
 import { CourseScreen } from './screens/CourseScreen.tsx'
 import { CourseForm } from './screens/CourseForm.tsx'
 import { CoursesScreen } from './screens/CoursesScreen.tsx'
@@ -25,6 +26,7 @@ const router = createBrowserRouter([
       { path: '/', element: <CoursesScreen /> },
       { path: '/cours/nouveau', element: <CourseForm /> },
       { path: '/cours/:id', element: <CourseScreen /> },
+      { path: '/cours/:id/chapitres', element: <ChaptersScreen /> },
       { path: '/cours/:id/modifier', element: <CourseForm /> },
       { path: '/cours/:id/document/:docId', element: <DocScreen /> },
       { path: '/cours/:id/document/:docId/texte', element: <TextScreen /> },

@@ -2,6 +2,7 @@ import { useRef } from 'react'
 import { Link, useParams, useViewTransitionState } from 'react-router'
 import type { Course, CourseDoc } from '../../shared/types.ts'
 import { useData } from '../api.ts'
+import { hasChapters } from '../chapters.ts'
 import { Icon } from '../components/Icon.tsx'
 import { LoadError } from '../components/Notice.tsx'
 import { Parts } from '../components/Parts.tsx'
@@ -58,7 +59,10 @@ export function CourseScreen() {
           <>
             {!!course.sections.length && (
               <section className="group">
-                <h2>À réciter</h2>
+                <div className="group-head">
+                  <h2>À réciter</h2>
+                  {hasChapters(course.sections) && <Link to={`/cours/${id}/chapitres`}>Modifier les chapitres</Link>}
+                </div>
                 <Parts courseId={id} sections={course.sections} />
               </section>
             )}

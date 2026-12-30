@@ -97,6 +97,17 @@ api.put('/courses/:id', small, async (c) => {
   return c.json(db.getCourse(id))
 })
 
+api.put('/courses/:id/chapters', bodyLimit({ maxSize: 512 * 1024 }), async (c) => {
+  const id = c.req.param('id')
+  if (!db.getCourse(id)) return c.json({ error: 'Ce cours n’existe plus.' }, 404)
+  const body = (await c.req.json().catch(() => null)) as { chapters?: unknown } | null
+  const entries = Object.entries(body?.chapters && typeof body.chapters === 'object' ? body.chapters : {})
+    .map(([section, chapter]): [string, string | null] => [section, chapter === null ? null : field(chapter, 120)])
+  if (!entries.length || entries.some(([, chapter]) => chapter === '')) return c.json({ error: 'Donne un nom au chapitre.' }, 400)
+  db.placeSections(id, entries)
+  return c.body(null, 204)
+})
+
 // Supprimer met à la corbeille. La réponse dit ce qui y est parti, pour pouvoir l'annuler.
 api.delete('/courses/:id', (c) => c.json(db.trash('cours', c.req.param('id'), Date.now())))
 api.delete('/docs/:id', (c) => c.json(db.trash('document', c.req.param('id'), Date.now())))

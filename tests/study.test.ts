@@ -281,6 +281,32 @@ test('un long cours est rangé par chapitres, et chacun garde sa place ensuite',
   for (const section of first.sections) assert.equal(second.sections.find((item) => item.id === section.id)!.chapter, section.chapter)
 })
 
+test('elle range les chapitres à sa façon, et l’IA n’y revient pas', async () => {
+  const course = () => get<Course>('/courses/c1')
+  const put = (chapters: unknown) => json('/courses/c1/chapters', 'PUT', { chapters })
+  const [a, b, ...rest] = (await course()).sections
+  assert.equal((await put({ [a!.id]: '  ' })).status, 400)
+  assert.equal((await put({})).status, 400)
+  assert.equal((await put(null)).status, 400)
+  assert.equal((await json('/courses/inconnu/chapters', 'PUT', { chapters: { [a!.id]: 'X' } })).status, 404)
+  const other = (await get<Course[]>('/courses')).find((item) => item.id !== 'c1')
+    ?? (await (await json('/courses', 'POST', { name: 'Autre' })).json()) as Course
+  await json(`/courses/${other.id}/chapters`, 'PUT', { chapters: { [a!.id]: 'Pas le bon cours' } })
+  assert.equal((await put({ [a!.id]: ' Mon chapitre ', [b!.id]: 'Mon chapitre' })).status, 204)
+  const { resumeWork } = await import('../server/reader.ts')
+  resumeWork()
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  const after = (await course()).sections
+  assert.deepEqual(after.map((section) => section.chapter), ['Mon chapitre', 'Mon chapitre', ...rest.map((section) => section.chapter)])
+  // Déplacer ne change ni l'ordre des parties, ni leurs résultats.
+  assert.deepEqual(after.map((section) => section.marks), [a!, b!, ...rest].map((section) => section.marks))
+
+  const { chaptersOf } = await import('../web/chapters.ts')
+  const part = (id: number, chapter: string | null) => ({ id: String(id), courseId: 'c', docId: 'd', title: '', marks: [], chapter })
+  const titles = (chapters: (string | null)[]) => chaptersOf(chapters.map((chapter, index) => part(index, chapter))).map(({ title }) => title)
+  assert.deepEqual(titles(['C', 'A', 'A', 'B', 'B', 'C', 'C', null]), ['A', 'B', 'C', 'Autres parties'])
+})
+
 test('le passage corrigé et le plan du cours sont retrouvés dans le texte', () => {
   const lines = Array.from({ length: 200 }, (_, index) => `Ligne ${index} du cours.`)
   const before = lines.join('\n')

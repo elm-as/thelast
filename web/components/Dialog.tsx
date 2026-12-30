@@ -38,7 +38,7 @@ export function Dialog({ title, children, action, keep = 'Annuler', onConfirm, o
     <dialog ref={dialog} className="dialog" aria-labelledby={titleId}
       onCancel={(event) => { event.preventDefault(); onClose() }}
       onClick={(event) => event.target === dialog.current && onClose()}>
-      <form onSubmit={(event) => { event.preventDefault(); void confirm() }}>
+      <form onChange={() => setError('')} onSubmit={(event) => { event.preventDefault(); void confirm() }}>
         <h2 id={titleId}>{title}</h2>
         {children}
         {error && <p className="field-error" role="alert">{error}</p>}

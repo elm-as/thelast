@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
-import { CHAPTERS_FROM, type Section, type Verdict } from '../../shared/types.ts'
+import type { Section, Verdict } from '../../shared/types.ts'
+import { chaptersOf, hasChapters } from '../chapters.ts'
 import { plural } from '../format.ts'
 import { Icon } from './Icon.tsx'
 import { Marks } from './Marks.tsx'
@@ -17,13 +18,13 @@ const opened = new Map<string, Set<string>>()
 
 /** Les parties à réciter : une simple liste, ou des chapitres à ouvrir quand il y en a beaucoup. */
 export function Parts({ courseId, sections }: { courseId: string; sections: Section[] }) {
-  const chapters = [...Map.groupBy(sections, (section) => section.chapter ?? 'Autres parties')]
   const [open, setOpen] = useState<Set<string> | null>(() => opened.get(courseId) ?? null)
-  if (sections.length < CHAPTERS_FROM || !sections.some((section) => section.chapter)) return <List courseId={courseId} sections={sections} />
+  if (!hasChapters(sections)) return <List courseId={courseId} sections={sections} />
+  const chapters = chaptersOf(sections)
 
   // Au départ, seul le chapitre où elle en est s'ouvre.
-  const current = chapters.find(([, parts]) => parts.some((part) => !part.marks.some(Boolean))) ?? chapters[0]!
-  const shown = open ?? new Set([current[0]])
+  const current = chapters.find(({ parts }) => parts.some((part) => !part.marks.some(Boolean))) ?? chapters[0]!
+  const shown = open ?? new Set([current.title])
   const toggle = (title: string) => {
     const next = new Set(shown)
     if (!next.delete(title)) next.add(title)
@@ -32,7 +33,7 @@ export function Parts({ courseId, sections }: { courseId: string; sections: Sect
   }
   return (
     <div className="chapters">
-      {chapters.map(([title, parts]) => {
+      {chapters.map(({ title, parts }) => {
         const marks = parts.flatMap((part) => part.marks)
         return (
           <section key={title} className="chapter">

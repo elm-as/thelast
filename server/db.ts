@@ -291,6 +291,12 @@ export function saveChapters(chapters: Map<string, string>) {
   transaction(() => chapters.forEach((chapter, id) => save.run(chapter, id)))
 }
 
+/** Son propre rangement. null rend la partie à l'IA, pour annuler. */
+export function placeSections(courseId: string, chapters: [string, string | null][]) {
+  const save = db.prepare('UPDATE sections SET chapter = ? WHERE id = ? AND course_id = ?')
+  transaction(() => chapters.forEach(([id, chapter]) => save.run(chapter, id, courseId)))
+}
+
 /** Ajoute ce qui vient d'être trouvé. Les parties déjà là gardent leurs points et leurs résultats. */
 export function saveSections(courseId: string, docId: string, sections: NewSection[], revisions: Revision[] = []) {
   transaction(() => {
